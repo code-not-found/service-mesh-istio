@@ -1,0 +1,49 @@
+# Istio Service Mesh Tutorials
+
+_These tutorials are also on [codenotfound.com](https://codenotfound.com/topics/service-mesh-istio/)._
+
+Hands-on tutorials that get you up and running with [Istio](https://istio.io/) on your own PC.
+
+The explanation of every tutorial lives in the `README.md` of its folder, right next to the YAML files it describes. All commands and their output come from a real cluster, with **Istio 1.32** and **Kubernetes 1.36**.
+
+## What is Istio?
+
+When applications call each other, somebody has to encrypt the calls, decide where they go, and log what happened. A **service mesh** does that outside the applications, in the network between them. Istio is a service mesh for [Kubernetes](https://kubernetes.io/).
+
+Istio sends the calls through proxies, and has [two modes](https://istio.io/latest/docs/overview/dataplane-modes/) that differ in where those proxies run. In **sidecar mode**, every pod gets a proxy of its own. In **ambient mode**, the pods stay as they are: all pods on a node share one proxy, and you add a second one only where you need to work with HTTP.
+
+## Tutorials
+
+The tutorials are ordered as a learning path. If you are new to Istio, start at the top.
+
+_Would you like to see another tutorial? [Open an issue](https://github.com/code-not-found/service-mesh-istio/issues)._
+
+### Setup
+
+Most tutorials use the cluster of this first one. A tutorial that needs a different configuration says so.
+
+| Tutorial | What you will learn |
+| --- | --- |
+| [Istio Local Setup Example](istio-local-setup/README.md) | Create a Kubernetes cluster of three nodes with `kind`, and install Istio on it for both sidecar and ambient mode |
+
+### Hello World
+
+Both tutorials use the same two applications, so you can compare the two modes. Do the sidecar one first if you are new to service meshes: it explains the basics.
+
+| Tutorial | What you will learn |
+| --- | --- |
+| [Istio Sidecar Hello World Example](istio-sidecar-hello-world/README.md) | Add two applications to the mesh with a sidecar, follow a call in the logs, and route it with a `VirtualService` |
+| [Istio Ambient Hello World Example](istio-ambient-hello-world/README.md) | Do the same without sidecars: encrypt the calls with ztunnel, add a waypoint, and route a call with an `HTTPRoute` |
+
+## Requirements
+
+* Windows, macOS or Linux, with at least 8 GB of memory.
+* Docker Desktop, kind, kubectl and istioctl. The [local setup](istio-local-setup/README.md#install-the-tools) shows how to check and install each of them.
+
+## References
+
+* [Istio - Project](https://istio.io/)
+* [Istio - Documentation](https://istio.io/latest/docs/)
+* [Kubernetes Gateway API](https://gateway-api.sigs.k8s.io/)
+* [GitHub - istio/istio](https://github.com/istio/istio)
+* [Stack Overflow - Istio Questions](https://stackoverflow.com/questions/tagged/istio)

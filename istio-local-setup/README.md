@@ -2,294 +2,289 @@
 
 _This tutorial is also on [codenotfound.com](https://codenotfound.com/blog/istio-local-setup/)._
 
-This example sets up a local [Kubernetes](https://kubernetes.io/) cluster with [Istio](https://istio.io/), to try things out on your own PC. We install Istio once, and use both of its modes in the same cluster: the sidecar mode and the newer ambient mode.
+This example sets up a local [Kubernetes](https://kubernetes.io/) cluster with [Istio](https://istio.io/), to try things out on your own PC. We set it up in a way that you can use it for both sidecar and ambient examples, the [two modes](https://istio.io/latest/docs/overview/dataplane-modes/) of Istio.
 
 ## What You Will Build
 
-A cluster with two namespaces, `sidecar` and `ambient`. Each one gets the same two applications, `curl` and `httpbin`, but Istio handles their calls in a different way. We make the same call in both, and find it back in the logs of Istio.
+A cluster of three nodes, with Istio running on it. Most examples in this repository use this setup, and deploy their own applications on it. An example that needs a different configuration says so, and shows how to set it up.
 
 ## What You Need
 
-* About 6 minutes to read
+* About 8 minutes to read
 * A favourite text editor or IDE
-* Windows, macOS or Linux. The cluster in this example uses a bit more than 1 GB of memory
+* Windows, macOS or Linux, with at least 8 GB of memory. The cluster with Istio uses about 1.3 GB of it
 
 The next sections install the rest.
 
 > [!TIP]
 > Looking for more Istio tutorials? See the [overview](../README.md).
 
-## Sidecar or Ambient?
+## The Cluster We Build
 
-Istio puts a proxy between your applications, which encrypts and logs their calls. The two modes differ in **where that proxy runs**:
-
-* **Sidecar mode:** every pod gets a proxy of its own, [Envoy](https://www.envoyproxy.io/), in an extra container.
-* **Ambient mode:** the pods stay as they are. All pods on a node share one proxy, [ztunnel](https://istio.io/latest/docs/ambient/architecture/data-plane/).
+The cluster has three nodes: one for Kubernetes itself, and two workers for everything else. Each node is a Docker container on your PC. This is what runs on them after this tutorial:
 
 ```mermaid
-flowchart LR
-    subgraph sidecar["namespace: sidecar"]
-        subgraph s1["curl pod"]
-            c1["curl"] --> e1["Envoy"]
+flowchart TB
+    subgraph cluster["Kubernetes cluster: istio-local"]
+        direction TB
+        subgraph cp["node: istio-local-control-plane"]
+            direction LR
+            k["Kubernetes<br/>control plane"] ~~~ z0["ztunnel"] ~~~ n0["istio-cni-node"]
         end
-        subgraph s2["httpbin pod"]
-            e2["Envoy"] --> h1["httpbin"]
+        subgraph w1["node: istio-local-worker"]
+            direction LR
+            z1["ztunnel"] ~~~ n1["istio-cni-node"]
         end
-        e1 -- "encrypted" --> e2
+        subgraph w2["node: istio-local-worker2"]
+            direction LR
+            i["istiod"] ~~~ z2["ztunnel"] ~~~ n2["istio-cni-node"]
+        end
+        cp ~~~ w1 ~~~ w2
     end
-    subgraph ambient["namespace: ambient"]
-        subgraph a1["curl pod"]
-            c2["curl"]
-        end
-        subgraph a2["httpbin pod"]
-            h2["httpbin"]
-        end
-    end
-    z["ztunnel<br/>(one per node)"]
-    c2 --> z
-    z --> h2
 ```
 
-You don't have to choose when you install Istio. You choose per namespace, with a label.
+The three parts of Istio are `istiod`, which controls everything, and `ztunnel` and `istio-cni-node`, which are for ambient mode and run on every node. There is only one `istiod`, and Kubernetes picks the worker it runs on, so on your PC it can be the other one.
 
 ## General Project Overview
 
 Tools used:
 
-* Istio 1.32
-* Kubernetes 1.34
+* Docker Desktop 4.103
 * kind 0.33
+* Kubernetes 1.36
+* Gateway API 1.7
+* Istio 1.32
 
 ```text
 istio-local-setup
-├── curl.yaml
-├── httpbin.yaml
-├── namespaces.yaml
+├── kind-cluster.yaml
 └── README.md
 ```
 
-The two applications are the same as in the [hello world example](../istio-hello-world/README.md), which explains them.
-
 ## Install the Tools
 
-| Tool | What it does | Windows | macOS and Linux |
-|---|---|---|---|
-| Docker Desktop | runs the containers | `winget install Docker.DockerDesktop` | [Docker docs](https://docs.docker.com/get-started/get-docker/) |
-| kind | runs a Kubernetes cluster in a Docker container | `winget install Kubernetes.kind` | [kind docs](https://kind.sigs.k8s.io/docs/user/quick-start/#installation) |
-| kubectl | talks to the cluster | comes with Docker Desktop | [Kubernetes docs](https://kubernetes.io/docs/tasks/tools/) |
-| istioctl | installs Istio | `winget install Istio.Istio --version 1.32.2` | [Istio docs](https://istio.io/latest/docs/setup/additional-setup/download-istio-release/) |
+On Windows, start with WSL, and run the commands of this example in PowerShell. On macOS and Linux, start with [Docker Desktop](#docker-desktop).
 
-Open a new terminal afterwards, start Docker Desktop, and check that everything is found:
+For every tool, first check if you already have it, and which version. If the command isn't found, the tool isn't installed. After installing one, open a new terminal: one that was already open doesn't find the new command.
+
+### WSL (Windows only)
+
+[WSL](https://learn.microsoft.com/en-us/windows/wsl/about) is the Linux system inside Windows. Docker Desktop runs its containers in it, and ambient mode needs its kernel to be **version 6.6 or later**. Check which one you have:
 
 ```bash
-docker version
-kind version
-kubectl version --client
-istioctl version --remote=false
+wsl --version
 ```
+
+Look at the line `Kernel version`:
+
+* **No version at all:** install WSL. Open PowerShell as administrator, and run:
+
+  ```bash
+  wsl --install --no-distribution
+  ```
+
+  Restart Windows if it asks, and check the version again.
+
+* **Older than 6.6:** update WSL, and check the version again:
+
+  ```bash
+  wsl --update
+  ```
+
+* **6.6 or later:** nothing to do, go on with Docker Desktop.
+
+> [!WARNING]
+> Don't skip this check. With an older kernel, Istio installs without an error and sidecar mode works, but the pods in ambient mode never start: they stay in `ContainerCreating`. Those kernels miss a part called `CONNMARK`, which Istio uses to send the traffic of a pod to ztunnel.
+
+### Docker Desktop
+
+Docker Desktop runs the containers, and with kind, every node of the cluster is a container. Check the version:
+
+```bash
+docker desktop version
+```
+
+We use 4.103.0. To install it on Windows:
+
+1. Download the [Docker Desktop installer](https://docs.docker.com/desktop/setup/install/windows-install/) and run it.
+2. On the Configuration screen, choose:
+
+    | Setting | Choose | Why |
+    |---|---|---|
+    | Installation | **Per-user installation** | needs no administrator rights |
+    | Below it | **WSL 2**, not Docker VMM | we tested this example with WSL 2 only |
+    | Add shortcut to desktop | as you like | |
+    | Share anonymous installer usage data | as you like | the example doesn't need it |
+
+3. Click OK. When it's done, start Docker Desktop and accept the terms.
+
+> [!NOTE]
+> We don't use winget for Docker Desktop, because it doesn't show this screen and installs for all users.
+
+On macOS and Linux, follow the [Docker docs](https://docs.docker.com/get-started/get-docker/).
 
 > [!NOTE]
 > Docker Desktop can also run a Kubernetes cluster itself, in its settings. We don't use it, so leave it off. With kind, the cluster is the same on every PC, and you can throw it away with one command.
 
-### On Windows: update WSL
+### kind
 
-Docker Desktop runs its containers in [WSL](https://learn.microsoft.com/en-us/windows/wsl/about), the Linux system inside Windows. It has a version of its own, and updating Docker Desktop doesn't always update it. Ask Docker which Linux kernel it runs on:
-
-```bash
-docker info --format '{{.KernelVersion}}'
-```
-
-```text
-5.15.167.4-microsoft-standard-WSL2
-```
-
-**Ambient mode needs 6.6 or later.** Older WSL kernels, such as this 5.15, miss a part called `CONNMARK`, which Istio uses to send the traffic of a pod to ztunnel. If yours is older, quit Docker Desktop and update WSL:
+[kind](https://kind.sigs.k8s.io/) stands for "Kubernetes in Docker": it creates the cluster. So Docker Desktop has to be running first. Check that:
 
 ```bash
-wsl --update
-wsl --shutdown
+docker version
 ```
 
-Start Docker Desktop again, and repeat the `docker info` command to see the new version.
+It shows a `Client` and a `Server` part. If you get an error instead of the `Server` part, start Docker Desktop and try again.
 
-> [!WARNING]
-> With an old kernel, the installation of Istio still succeeds, and sidecar mode works. Only the pods in ambient mode never start: they stay in `ContainerCreating`.
+Then check the version of kind:
+
+```bash
+kind version
+```
+
+We use 0.33.0. If kind isn't found, or is older, install it. On Windows we do that with [winget](https://learn.microsoft.com/en-us/windows/package-manager/winget/), which comes with Windows 11:
+
+```bash
+winget install Kubernetes.kind
+```
+
+On macOS and Linux, follow the [kind docs](https://kind.sigs.k8s.io/docs/user/quick-start/#installation).
+
+### kubectl
+
+[kubectl](https://kubernetes.io/docs/reference/kubectl/) sends our commands to the cluster. It comes with Docker Desktop, so there is nothing to install. Check the version:
+
+```bash
+kubectl version --client
+```
+
+Docker Desktop 4.103 brings version 1.36. Without Docker Desktop, follow the [Kubernetes docs](https://kubernetes.io/docs/tasks/tools/).
+
+### istioctl
+
+[istioctl](https://istio.io/latest/docs/ops/diagnostic-tools/istioctl/) installs Istio on the cluster. Check the version:
+
+```bash
+istioctl version --remote=false
+```
+
+We use 1.32.2. The version of istioctl is also the version of Istio you get on the cluster, so take the same one. On Windows:
+
+```bash
+winget install Istio.Istio --version 1.32.2
+```
+
+On macOS and Linux, follow the [Istio docs](https://istio.io/latest/docs/setup/additional-setup/download-istio-release/).
 
 ## Create the Cluster
 
-```bash
-kind create cluster --name istio-local --image kindest/node:v1.34.11
+By default, kind creates a cluster with one node. We want three, so we describe them in a [configuration file](https://kind.sigs.k8s.io/docs/user/configuration/), `kind-cluster.yaml`:
+
+```yaml
+apiVersion: kind.x-k8s.io/v1alpha4
+kind: Cluster
+name: istio-local
+nodes:
+- role: control-plane
+- role: worker
+- role: worker
 ```
 
-The `--image` option picks the Kubernetes version. Istio 1.32 [supports](https://istio.io/latest/docs/releases/supported-releases/) Kubernetes 1.33 to 1.37. kind also points `kubectl` at the new cluster:
+With two workers, a call can go from one node to another, as in a real cluster. Create it:
 
 ```bash
-kubectl config current-context
+kind create cluster --config kind-cluster.yaml --image kindest/node:v1.36.4
+```
+
+The `--image` option picks the Kubernetes version. We use 1.36 because `kubectl` has that version too, and the two should be [at most one version apart](https://kubernetes.io/releases/version-skew-policy/#kubectl). Istio 1.32 [supports](https://istio.io/latest/docs/releases/supported-releases/) it as well. The exact image, `v1.36.4`, is the one for 1.36 in the [release notes of kind 0.33](https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0).
+
+kind also points `kubectl` at the new cluster, so you can ask for its nodes:
+
+```bash
+kubectl get nodes
 ```
 
 ```text
-kind-istio-local
+NAME                        STATUS   ROLES           AGE   VERSION
+istio-local-control-plane   Ready    control-plane   28s   v1.36.4
+istio-local-worker          Ready    <none>          17s   v1.36.4
+istio-local-worker2         Ready    <none>          17s   v1.36.4
 ```
 
+All three nodes should be `Ready`. If one shows `NotReady`, wait a few seconds and try again. `<none>` is normal for the workers: kind gives only the control plane a role.
+
 ## Install Istio
+
+Istio uses the [Gateway API](https://gateway-api.sigs.k8s.io/) for [waypoints](https://istio.io/latest/docs/ambient/usage/waypoint/), an optional part of ambient mode. It's an extension of Kubernetes that isn't in the cluster by default, so install it first:
+
+```bash
+kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml
+```
+
+The Gateway API only adds new types to Kubernetes, and doesn't start any pods. So to check that it's there, ask for its types:
+
+```bash
+kubectl api-resources --api-group=gateway.networking.k8s.io
+```
+
+```text
+NAME                 SHORTNAMES   APIVERSION                     NAMESPACED   KIND
+backendtlspolicies   btlspolicy   gateway.networking.k8s.io/v1   true         BackendTLSPolicy
+gatewayclasses       gc           gateway.networking.k8s.io/v1   false        GatewayClass
+gateways             gtw          gateway.networking.k8s.io/v1   true         Gateway
+grpcroutes                        gateway.networking.k8s.io/v1   true         GRPCRoute
+httproutes                        gateway.networking.k8s.io/v1   true         HTTPRoute
+listenersets         lset         gateway.networking.k8s.io/v1   true         ListenerSet
+referencegrants      refgrant     gateway.networking.k8s.io/v1   true         ReferenceGrant
+tcproutes                         gateway.networking.k8s.io/v1   true         TCPRoute
+tlsroutes                         gateway.networking.k8s.io/v1   true         TLSRoute
+udproutes                         gateway.networking.k8s.io/v1   true         UDPRoute
+```
+
+A waypoint is a `Gateway`, so that is the one we need. If the list is empty, the Gateway API isn't installed.
+
+Then install Istio:
 
 ```bash
 istioctl install --set profile=ambient --set meshConfig.accessLogFile=/dev/stdout -y
 ```
 
 * **`profile=ambient`** installs what ambient mode needs, on top of what sidecar mode needs. So this one [profile](https://istio.io/latest/docs/setup/additional-setup/config-profiles/) serves both.
-* **`meshConfig.accessLogFile=/dev/stdout`** makes the sidecars [log the calls](https://istio.io/latest/docs/tasks/observability/logs/access-log/) they handle.
+* **`meshConfig.accessLogFile=/dev/stdout`** makes the [Envoy](https://www.envoyproxy.io/) proxies of Istio [log the calls](https://istio.io/latest/docs/tasks/observability/logs/access-log/) they handle, so the examples can look at them.
 
-> [!NOTE]
-> Git Bash on Windows changes `/dev/stdout` into another path. Run `export MSYS_NO_PATHCONV=1` first, or use PowerShell.
+It takes about a minute, and ends with "enjoy Istio without sidecars!". That is only the message of this profile: sidecar mode works too.
 
-It takes about a minute. Istio runs in a namespace of its own, `istio-system`:
+Istio runs in a namespace of its own, `istio-system`. The `-o wide` option also shows the node of each pod:
 
 ```bash
-kubectl get pod -n istio-system
+kubectl get pod -n istio-system -o wide
 ```
 
 ```text
-NAME                      READY   STATUS    RESTARTS   AGE
-istio-cni-node-4ckxj      1/1     Running   0          37s
-istiod-6695598564-ffz82   1/1     Running   0          37s
-ztunnel-gj42b             1/1     Running   0          6s
+NAME                      READY   STATUS    RESTARTS   AGE   IP           NODE                        NOMINATED NODE   READINESS GATES
+istio-cni-node-6nmhh      1/1     Running   0          52s   10.244.1.2   istio-local-worker2         <none>           <none>
+istio-cni-node-8brwp      1/1     Running   0          52s   10.244.0.5   istio-local-control-plane   <none>           <none>
+istio-cni-node-sln6v      1/1     Running   0          52s   10.244.2.2   istio-local-worker          <none>           <none>
+istiod-59cf577bbb-zn6g9   1/1     Running   0          52s   10.244.1.3   istio-local-worker2         <none>           <none>
+ztunnel-8dl9t             1/1     Running   0          18s   10.244.0.6   istio-local-control-plane   <none>           <none>
+ztunnel-dd4ht             1/1     Running   0          18s   10.244.2.3   istio-local-worker          <none>           <none>
+ztunnel-h4ndn             1/1     Running   0          18s   10.244.1.4   istio-local-worker2         <none>           <none>
 ```
 
 * **`istiod`** is the control plane: it configures all the proxies.
-* **`ztunnel`** is the shared proxy of ambient mode.
-* **`istio-cni-node`** sends the traffic of the ambient pods to ztunnel.
+* **`ztunnel`** is the shared proxy of ambient mode, with one pod per node.
+* **`istio-cni-node`** sends the traffic of the ambient pods to ztunnel. It also has one pod per node.
 
-## Create the Namespaces
+All of them should be `Running`. There is no sidecar and no waypoint yet: you add those together with your applications.
 
-```yaml
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: sidecar
-  labels:
-    istio-injection: enabled
----
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: ambient
-  labels:
-    istio.io/dataplane-mode: ambient
-```
+## Clean up
 
-The label is the only difference between the two modes. `istio-injection` adds a sidecar to every new pod, and `istio.io/dataplane-mode` hands the traffic of the pods to ztunnel.
-
-```bash
-kubectl apply -f namespaces.yaml
-```
-
-## Run it
-
-### Sidecar mode
-
-Deploy both applications in the `sidecar` namespace, and wait until they are ready:
-
-```bash
-kubectl apply -n sidecar -f httpbin.yaml -f curl.yaml
-kubectl wait -n sidecar --for=condition=Ready pod --all --timeout=120s
-kubectl get pod -n sidecar
-```
-
-```text
-NAME                       READY   STATUS    RESTARTS   AGE
-curl-6859f58777-bbphv      2/2     Running   0          26s
-httpbin-654df84766-lwt4x   2/2     Running   0          26s
-```
-
-`2/2` means two containers in each pod: the application and its sidecar. Now call `httpbin` from the `curl` pod. It answers with the headers it received:
-
-```bash
-kubectl exec -n sidecar deploy/curl -- curl -s http://httpbin:8000/headers
-```
-
-```text
-{
-  "headers": {
-    "Accept": [
-      "*/*"
-    ],
-    "Host": [
-      "httpbin:8000"
-    ],
-    "User-Agent": [
-      "curl/8.16.0"
-    ],
-    "X-Envoy-Attempt-Count": [
-      "1"
-    ],
-    "X-Forwarded-Client-Cert": [
-      "By=spiffe://cluster.local/ns/sidecar/sa/httpbin;Hash=498f968da79b7e68672d7cf7bdd7164406b15c1b5844dbf70a956007e73d7670;Subject=\"\";URI=spiffe://cluster.local/ns/sidecar/sa/curl"
-    ],
-    "X-Forwarded-Proto": [
-      "http"
-    ],
-    "X-Request-Id": [
-      "b23f94c9-2382-4d87-a1a3-d5c59217f696"
-    ]
-  }
-}
-```
-
-The four headers that start with `X-` come from the sidecars. The one next to `httpbin` also logged the call, with the same request ID:
-
-```bash
-kubectl logs -n sidecar deploy/httpbin -c istio-proxy --tail=1
-```
-
-```text
-[2026-12-27T20:32:38.340Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 540 0 0 "-" "curl/8.16.0" "b23f94c9-2382-4d87-a1a3-d5c59217f696" "httpbin:8000" "10.244.0.8:8080" inbound|8080|| 127.0.0.6:48140 10.244.0.8:8080 10.244.0.9:57980 outbound_.8000_._.httpbin.sidecar.svc.cluster.local default
-```
-
-### Ambient mode
-
-Deploy the same files in the `ambient` namespace:
-
-```bash
-kubectl apply -n ambient -f httpbin.yaml -f curl.yaml
-kubectl wait -n ambient --for=condition=Ready pod --all --timeout=120s
-kubectl get pod -n ambient
-```
-
-<!-- TODO: real output, from a PC with WSL kernel 6.6 or later -->
-
-This time the pods show `1/1`: there is no second container. If they stay in `ContainerCreating`, check the [kernel version](#on-windows-update-wsl).
-
-Make the same call:
-
-```bash
-kubectl exec -n ambient deploy/curl -- curl -s http://httpbin:8000/headers
-```
-
-<!-- TODO: real output -->
-
-Only the three headers of `curl` itself arrive. ztunnel encrypts the call, but doesn't look inside it, so it doesn't add any headers. The proof that the call went through the mesh is in its log:
-
-```bash
-kubectl logs -n istio-system daemonset/ztunnel --tail=2
-```
-
-<!-- TODO: real output, and one sentence on src.identity and dst.identity -->
-
-### Clean up
-
-Delete the cluster, with everything in it:
+Keep the cluster if you go on with one of the other examples. When you don't need it anymore, delete it, with everything in it:
 
 ```bash
 kind delete cluster --name istio-local
 ```
 
-Or keep the cluster, and remove only the applications and Istio:
+In this tutorial you learned how to set up a local cluster of three nodes with kind, and install Istio on it, ready for sidecar and ambient mode. Next, the [sidecar](../istio-sidecar-hello-world/README.md) and [ambient](../istio-ambient-hello-world/README.md) hello world examples deploy two applications on this cluster, and look at a call between them. Start with the sidecar one if you are new to service meshes.
 
-```bash
-kubectl delete -f namespaces.yaml
-istioctl uninstall --purge -y
-kubectl delete namespace istio-system
-```
-
-In this tutorial you learned how to set up a local cluster with kind, install Istio once for both modes, and choose the mode of a namespace with a label. Next, the [hello world example](../istio-hello-world/README.md) looks at a call through the sidecars in detail, and adds a first routing rule. If you have a question or found a mistake, open an [issue](https://github.com/code-not-found/service-mesh-istio/issues) or start a [discussion](https://github.com/code-not-found/service-mesh-istio/discussions).
+If you have a question or found a mistake, open an [issue](https://github.com/code-not-found/service-mesh-istio/issues) or start a [discussion](https://github.com/code-not-found/service-mesh-istio/discussions).

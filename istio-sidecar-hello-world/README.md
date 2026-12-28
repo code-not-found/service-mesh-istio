@@ -1,21 +1,18 @@
-# Istio Hello World Example
+# Istio Sidecar Hello World Example
 
-_This tutorial is also on [codenotfound.com](https://codenotfound.com/blog/istio-hello-world/)._
+_This tutorial is also on [codenotfound.com](https://codenotfound.com/blog/istio-sidecar-hello-world/)._
 
-This hello world example puts two small applications in an [Istio](https://istio.io/) service mesh. Our `curl` pod calls our `httpbin` pod, in the same namespace of a local [Kubernetes](https://kubernetes.io/) cluster. We make the same call twice, first without Istio and then with it, and compare what arrives. Then we add a first routing rule, without touching either application.
+This hello world example puts two small applications in an [Istio](https://istio.io/) service mesh, with a sidecar next to each of them. Our `curl` pod calls our `httpbin` pod, in the same namespace of a local [Kubernetes](https://kubernetes.io/) cluster. We make the same call twice, first without Istio and then with it, and compare what arrives. Then we add a first routing rule, without touching either application.
 
 ## What You Will Build
 
-A local cluster with a consumer (`curl`) and a provider (`httpbin`), each with an Istio sidecar next to it. The headers that `httpbin` receives, and the logs of the two sidecars, show that the call goes through the mesh. A `VirtualService` then gives `httpbin` a `/hello` path that the application itself doesn't have.
+Two applications on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) and a provider (`httpbin`), each with an Istio sidecar next to it. The headers that `httpbin` receives, and the logs of the two sidecars, show that the call goes through the mesh. A `VirtualService` then gives `httpbin` a `/hello` path that the application itself doesn't have.
 
 ## What You Need
 
 * About 9 minutes to read
 * A favourite text editor or IDE
-* [Docker](https://docs.docker.com/get-started/get-docker/), running
-* [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation), which runs a Kubernetes cluster in a Docker container
-* [kubectl](https://kubernetes.io/docs/tasks/tools/), to talk to the cluster
-* [istioctl](https://istio.io/latest/docs/setup/additional-setup/download-istio-release/) 1.32, to install Istio
+* The cluster with Istio from the [local setup example](../istio-local-setup/README.md), running
 
 > [!TIP]
 > Looking for more Istio tutorials? See the [overview](../README.md).
@@ -43,20 +40,20 @@ flowchart LR
 The applications don't know that the sidecar is there. To show this, we deploy two applications without Istio first, and add them to the mesh without changing them.
 
 > [!NOTE]
-> Istio also has an [ambient mode](https://istio.io/latest/docs/ambient/overview/), which works without sidecars. This tutorial uses sidecars.
+> Istio also has an [ambient mode](https://istio.io/latest/docs/ambient/overview/), which works without sidecars. The [ambient hello world example](../istio-ambient-hello-world/README.md) does the same as this tutorial in that mode.
 
 ## General Project Overview
 
 Tools used:
 
 * Istio 1.32
-* Kubernetes 1.34
+* Kubernetes 1.36
 * kind 0.33
 
 The example has one file per application, and one for the Istio rule:
 
 ```text
-istio-hello-world
+istio-sidecar-hello-world
 ├── curl.yaml
 ├── httpbin-virtual-service.yaml
 ├── httpbin.yaml
@@ -67,27 +64,7 @@ The applications are shorter versions of the [httpbin](https://github.com/istio/
 
 ## Istio Setup
 
-Create a local cluster:
-
-```bash
-kind create cluster --name istio-hello-world --image kindest/node:v1.34.11
-```
-
-The `--image` option picks the Kubernetes version. Istio 1.32 [supports](https://istio.io/latest/docs/releases/supported-releases/) Kubernetes 1.33 to 1.37.
-
-Then install Istio in it:
-
-```bash
-istioctl install --set profile=minimal --set meshConfig.accessLogFile=/dev/stdout -y
-```
-
-* `profile=minimal` installs only istiod. The default [profile](https://istio.io/latest/docs/setup/additional-setup/config-profiles/) adds a gateway for traffic from outside the cluster, which we don't need: our call stays inside.
-* `meshConfig.accessLogFile=/dev/stdout` makes every sidecar [log the calls](https://istio.io/latest/docs/tasks/observability/logs/access-log/) it handles, so we can look at them later.
-
-> [!NOTE]
-> Git Bash on Windows changes `/dev/stdout` into another path. Run `export MSYS_NO_PATHCONV=1` first, or use PowerShell.
-
-Istio runs in a namespace of its own, `istio-system`:
+This example runs on the cluster of the [local setup example](../istio-local-setup/README.md), so follow that one first. Then check that Istio is running:
 
 ```bash
 kubectl get pod -n istio-system
@@ -95,8 +72,18 @@ kubectl get pod -n istio-system
 
 ```text
 NAME                      READY   STATUS    RESTARTS   AGE
-istiod-5b75f9f98c-j8zdz   1/1     Running   0          30s
+istio-cni-node-6nmhh      1/1     Running   0          80s
+istio-cni-node-8brwp      1/1     Running   0          80s
+istio-cni-node-sln6v      1/1     Running   0          80s
+istiod-59cf577bbb-zn6g9   1/1     Running   0          80s
+ztunnel-8dl9t             1/1     Running   0          46s
+ztunnel-dd4ht             1/1     Running   0          46s
+ztunnel-h4ndn             1/1     Running   0          46s
 ```
+
+All pods should be `Running`. The one we need here is `istiod`, which configures the sidecars. The others, `ztunnel` and `istio-cni-node`, are for ambient mode.
+
+The local setup also turned on the [access log](https://istio.io/latest/docs/tasks/observability/logs/access-log/): every sidecar logs the calls it handles, so we can look at them later.
 
 ## Create the Provider
 
@@ -263,8 +250,8 @@ kubectl get pod
 
 ```text
 NAME                       READY   STATUS    RESTARTS   AGE
-curl-6859f58777-77wsh      1/1     Running   0          10s
-httpbin-654df84766-bfj99   1/1     Running   0          10s
+curl-c54f9f4cf-7fngw       1/1     Running   0          10s
+httpbin-66858df76d-6gvqx   1/1     Running   0          10s
 ```
 
 `1/1` means that one of one containers is ready. Istio is installed, but these pods have no sidecar. Call `httpbin` from the `curl` pod:
@@ -307,9 +294,9 @@ kubectl get pod
 ```
 
 ```text
-NAME                     READY   STATUS    RESTARTS   AGE
-curl-575564bfc4-pw6jv    2/2     Running   0          18s
-httpbin-8d5897b9-mzzcm   2/2     Running   0          18s
+NAME                       READY   STATUS    RESTARTS   AGE
+curl-65dfd586b6-rsxsq      2/2     Running   0          17s
+httpbin-665ddbb597-cmqgf   2/2     Running   0          17s
 ```
 
 The old pods can stay in the list for up to half a minute. The new ones show `2/2`: the application and its sidecar. Make the same call again:
@@ -334,13 +321,13 @@ kubectl exec deploy/curl -- curl -s http://httpbin:8000/headers
       "1"
     ],
     "X-Forwarded-Client-Cert": [
-      "By=spiffe://cluster.local/ns/default/sa/httpbin;Hash=511f740b3a5b54dcb08b16c19208e778bd6a9dc6677a4e35465f373b9ad6e910;Subject=\"\";URI=spiffe://cluster.local/ns/default/sa/curl"
+      "By=spiffe://cluster.local/ns/default/sa/httpbin;Hash=5fd6c9cd029e359ff2a29365b2e212330e41075690a0775b8187dd73de156f9d;Subject=\"\";URI=spiffe://cluster.local/ns/default/sa/curl"
     ],
     "X-Forwarded-Proto": [
       "http"
     ],
     "X-Request-Id": [
-      "b77c2ecf-d438-48ee-94d0-547a273f7852"
+      "026c9068-5795-4a96-b83e-c4129c4a8118"
     ]
   }
 }
@@ -360,7 +347,7 @@ kubectl logs deploy/curl -c istio-proxy --tail=1
 ```
 
 ```text
-[2026-12-27T14:48:58.932Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 540 6 6 "-" "curl/8.16.0" "b77c2ecf-d438-48ee-94d0-547a273f7852" "httpbin:8000" "10.244.0.9:8080" outbound|8000||httpbin.default.svc.cluster.local 10.244.0.8:56020 10.96.239.201:8000 10.244.0.8:52516 - default
+[2026-12-28T19:42:01.624Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 540 5 5 "-" "curl/8.16.0" "026c9068-5795-4a96-b83e-c4129c4a8118" "httpbin:8000" "10.244.2.6:8080" outbound|8000||httpbin.default.svc.cluster.local 10.244.2.7:47694 10.96.255.23:8000 10.244.2.7:51964 - default
 ```
 
 Then the one next to `httpbin`:
@@ -370,10 +357,10 @@ kubectl logs deploy/httpbin -c istio-proxy --tail=1
 ```
 
 ```text
-[2026-12-27T14:48:58.935Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 540 0 0 "-" "curl/8.16.0" "b77c2ecf-d438-48ee-94d0-547a273f7852" "httpbin:8000" "10.244.0.9:8080" inbound|8080|| 127.0.0.6:40060 10.244.0.9:8080 10.244.0.8:56020 outbound_.8000_._.httpbin.default.svc.cluster.local default
+[2026-12-28T19:42:01.626Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 540 0 0 "-" "curl/8.16.0" "026c9068-5795-4a96-b83e-c4129c4a8118" "httpbin:8000" "10.244.2.6:8080" inbound|8080|| 127.0.0.6:48724 10.244.2.6:8080 10.244.2.7:47694 outbound_.8000_._.httpbin.default.svc.cluster.local default
 ```
 
-It is one call, seen twice: both lines have the same ID, `b77c2ecf-…`, which is also the `X-Request-Id` that `httpbin` received. It leaves the first pod as `outbound`, and enters the second one as `inbound`.
+It is one call, seen twice: both lines have the same ID, `026c9068-…`, which is also the `X-Request-Id` that `httpbin` received. It leaves the first pod as `outbound`, and enters the second one as `inbound`.
 
 ### Add the route
 
@@ -389,7 +376,7 @@ access-control-allow-credentials: true
 access-control-allow-origin: *
 content-type: text/plain; charset=utf-8
 x-content-type-options: nosniff
-date: Sun, 27 Dec 2026 14:49:01 GMT
+date: Mon, 28 Dec 2026 19:42:04 GMT
 content-length: 19
 x-envoy-upstream-service-time: 4
 server: envoy
@@ -423,13 +410,13 @@ kubectl exec deploy/curl -- curl -s http://httpbin:8000/hello
       "/hello"
     ],
     "X-Forwarded-Client-Cert": [
-      "By=spiffe://cluster.local/ns/default/sa/httpbin;Hash=511f740b3a5b54dcb08b16c19208e778bd6a9dc6677a4e35465f373b9ad6e910;Subject=\"\";URI=spiffe://cluster.local/ns/default/sa/curl"
+      "By=spiffe://cluster.local/ns/default/sa/httpbin;Hash=5fd6c9cd029e359ff2a29365b2e212330e41075690a0775b8187dd73de156f9d;Subject=\"\";URI=spiffe://cluster.local/ns/default/sa/curl"
     ],
     "X-Forwarded-Proto": [
       "http"
     ],
     "X-Request-Id": [
-      "dcee9fda-76bf-437f-89c5-31503ef2c61c"
+      "9459033d-f7a8-4f6e-8c55-cf5770463537"
     ]
   }
 }
@@ -439,10 +426,19 @@ The call to `/hello` now gets the answer of `/headers`. We didn't restart anythi
 
 ### Clean up
 
-Delete the cluster, with everything in it:
+Remove the route, the applications and the label, and keep the cluster with Istio:
 
 ```bash
-kind delete cluster --name istio-hello-world
+kubectl delete -f httpbin-virtual-service.yaml -f httpbin.yaml -f curl.yaml
+kubectl label namespace default istio-injection-
 ```
 
-In this tutorial you learned how to install Istio on a local cluster, add two applications to the mesh with a label and a restart, check that a call between them goes through both sidecars, and route that call with a `VirtualService`. If you have a question or found a mistake, open an [issue](https://github.com/code-not-found/service-mesh-istio/issues) or start a [discussion](https://github.com/code-not-found/service-mesh-istio/discussions).
+Or delete the cluster, with everything in it:
+
+```bash
+kind delete cluster --name istio-local
+```
+
+In this tutorial you learned how to add two applications to the mesh with a label and a restart, check that a call between them goes through both sidecars, and route that call with a `VirtualService`. Next, the [ambient hello world example](../istio-ambient-hello-world/README.md) does the same without sidecars.
+
+If you have a question or found a mistake, open an [issue](https://github.com/code-not-found/service-mesh-istio/issues) or start a [discussion](https://github.com/code-not-found/service-mesh-istio/discussions).
