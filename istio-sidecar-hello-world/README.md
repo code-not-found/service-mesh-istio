@@ -81,7 +81,7 @@ ztunnel-dd4ht             1/1     Running   0          46s
 ztunnel-h4ndn             1/1     Running   0          46s
 ```
 
-All pods should be `Running`. The one we need here is `istiod`, which configures the sidecars. The others, `ztunnel` and `istio-cni-node`, are for ambient mode.
+All pods should be `Running`. We need two of them here: `istiod`, which configures the sidecars, and `istio-cni-node`, which sends the traffic of a pod to its sidecar. `ztunnel` is only for ambient mode.
 
 The local setup also turned on the [access log](https://istio.io/latest/docs/tasks/observability/logs/access-log/): every sidecar logs the calls it handles, so we can look at them later.
 

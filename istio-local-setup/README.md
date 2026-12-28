@@ -43,7 +43,7 @@ flowchart TB
     end
 ```
 
-The three parts of Istio are `istiod`, which controls everything, and `ztunnel` and `istio-cni-node`, which are for ambient mode and run on every node. There is only one `istiod`, and Kubernetes picks the worker it runs on, so on your PC it can be the other one.
+The three parts of Istio are `istiod`, which controls everything, `istio-cni-node`, which sends the traffic of a pod to its proxy, and `ztunnel`, the proxy of ambient mode. The last two run on every node. There is only one `istiod`, and Kubernetes picks the worker it runs on, so on your PC it can be the other one.
 
 ## General Project Overview
 
@@ -98,7 +98,12 @@ Look at the line `Kernel version`:
 
 ### Docker Desktop
 
-Docker Desktop runs the containers, and with kind, every node of the cluster is a container. Check the version:
+Docker Desktop runs the containers, and with kind, every node of the cluster is a container.
+
+> [!NOTE]
+> Docker Desktop is free for personal use, education and small companies. To use it for work in a company with 250 or more employees, or $10 million or more in yearly revenue, or for a government, you need a [paid subscription](https://docs.docker.com/subscription-billing/desktop-license/).
+
+Check the version:
 
 ```bash
 docker desktop version
@@ -310,7 +315,7 @@ ztunnel-h4ndn             1/1     Running   0          18s   10.244.1.4   istio-
 
 * **`istiod`** is the control plane: it configures all the proxies.
 * **`ztunnel`** is the shared proxy of ambient mode, with one pod per node.
-* **`istio-cni-node`** sends the traffic of the ambient pods to ztunnel. It also has one pod per node.
+* **`istio-cni-node`** writes the network rules that send the traffic of a pod to its proxy: the sidecar, or ztunnel in ambient mode. It also has one pod per node.
 
 All of them should be `Running`. There is no sidecar and no waypoint yet: you add those together with your applications.
 
@@ -322,11 +327,13 @@ The cluster stays on your PC until you delete it. To use it again later, for exa
 kubectl config use-context kind-istio-local
 ```
 
-Check that the nodes are `Ready`:
+Check that the pods of Istio are `Running`, and show `1/1`:
 
 ```bash
-kubectl get nodes
+kubectl get pod -n istio-system
 ```
+
+After a restart, that takes about a minute. Don't look at the nodes for this: they already show `Ready` while the pods are still starting.
 
 If `kubectl` can't connect, the nodes may not be running. They are containers, so start them with Docker, and check again after a minute:
 
