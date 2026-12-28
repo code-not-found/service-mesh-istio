@@ -1,0 +1,63 @@
+name: Versions
+
+# Dependabot doesn't know the versions in versions.yaml, so this workflow
+# - checks that the READMEs have the same versions, on every change
+# - opens an issue when there is a new minor version of Istio (1.32 to 1.33), every Monday
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '41 4 * * 1' # every Monday
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  same:
+    name: READMEs have the versions of versions.yaml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compare the versions
+        run: python3 .github/scripts/check_versions.py
+
+  new:
+    name: Look for a new version of Istio
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Open an issue when there is one
+        run: |
+          ours="$(sed -n 's/^istio: "\([0-9]*\.[0-9]*\).*/\1/p' versions.yaml)"
+          latest="$(gh api 'repos/istio/istio/releases?per_page=50' \
+            --jq '.[] | select(.prerelease or .draft | not) | .tag_name' | sort -V | tail -n 1)"
+          new="${latest%.*}"
+          echo "We use Istio $ours, the latest is $latest"
+          if [ -z "$ours" ] || [ -z "$latest" ]; then
+            exit 1
+          fi
+          if [ "$new" = "$ours" ]; then
+            exit 0
+          fi
+          title="Update the tutorials to Istio $new"
+          if gh issue list --state all --limit 500 --json title --jq '.[].title' | grep -qxF "$title"; then
+            echo "There is an issue for it already"
+            exit 0
+          fi
+          gh issue create --title "$title" --body "Istio $latest is out, and the tutorials use $ours.
+
+          1. Read the [release notes](https://istio.io/latest/news/releases/).
+          2. Change \`versions.yaml\`, from top to bottom: it says how to pick each version.
+          3. Change the READMEs until the Versions check is green.
+          4. Follow the tutorials once, and replace the output."
