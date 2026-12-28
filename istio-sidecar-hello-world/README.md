@@ -239,6 +239,12 @@ sequenceDiagram
 
 ## Run it
 
+Run the commands in the folder of this example. If you are still in the folder of another example, go there with:
+
+```bash
+cd ../istio-sidecar-hello-world
+```
+
 ### Without the mesh
 
 Deploy both applications, and wait until they are `Running`:

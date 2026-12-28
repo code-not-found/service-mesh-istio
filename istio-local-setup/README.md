@@ -10,9 +10,9 @@ A cluster of three nodes, with Istio running on it. Most examples in this reposi
 
 ## What You Need
 
-* About 8 minutes to read
+* About 9 minutes to read
 * A favourite text editor or IDE
-* Windows, macOS or Linux, with at least 8 GB of memory. The cluster with Istio uses about 1.3 GB of it
+* Windows, macOS or Linux, with at least 8 GB of memory
 
 The next sections install the rest.
 
@@ -123,6 +123,21 @@ We use 4.103.0. To install it on Windows:
 
 On macOS and Linux, follow the [Docker docs](https://docs.docker.com/get-started/get-docker/).
 
+With Docker Desktop running, check the kernel that your containers get, also on macOS and Linux:
+
+```bash
+docker info --format '{{.KernelVersion}}'
+```
+
+```text
+6.18.58.1-microsoft-standard-WSL2
+```
+
+It should be **6.6 or later**, for ambient mode. If it's older:
+
+* **On Windows,** update WSL as described above, and restart Windows.
+* **On macOS and Linux,** update Docker Desktop, which brings its own kernel.
+
 > [!NOTE]
 > Docker Desktop can also run a Kubernetes cluster itself, in its settings. We don't use it, so leave it off. With kind, the cluster is the same on every PC, and you can throw it away with one command.
 
@@ -145,7 +160,7 @@ kind version
 We use 0.33.0. If kind isn't found, or is older, install it. On Windows we do that with [winget](https://learn.microsoft.com/en-us/windows/package-manager/winget/), which comes with Windows 11:
 
 ```bash
-winget install Kubernetes.kind
+winget install Kubernetes.kind --version 0.33.0
 ```
 
 On macOS and Linux, follow the [kind docs](https://kind.sigs.k8s.io/docs/user/quick-start/#installation).
@@ -174,7 +189,29 @@ We use 1.32.2. The version of istioctl is also the version of Istio you get on t
 winget install Istio.Istio --version 1.32.2
 ```
 
-On macOS and Linux, follow the [Istio docs](https://istio.io/latest/docs/setup/additional-setup/download-istio-release/).
+On macOS and Linux:
+
+```bash
+curl -L https://istio.io/downloadIstio | ISTIO_VERSION=1.32.2 sh -
+```
+
+This downloads Istio to the folder `istio-1.32.2`. `istioctl` is in its `bin` folder, so add that one to your `PATH`, as the [Istio docs](https://istio.io/latest/docs/setup/additional-setup/download-istio-release/) show.
+
+## Get the Files
+
+The commands from here on use the files of this repository, so clone it with [Git](https://git-scm.com/):
+
+```bash
+git clone https://github.com/code-not-found/service-mesh-istio.git
+```
+
+Without Git, [download the ZIP file](https://github.com/code-not-found/service-mesh-istio/archive/refs/heads/main.zip) and extract it. Its folder is called `service-mesh-istio-main`.
+
+Then go to the folder of this example, and run the next commands there:
+
+```bash
+cd service-mesh-istio/istio-local-setup
+```
 
 ## Create the Cluster
 
@@ -276,6 +313,28 @@ ztunnel-h4ndn             1/1     Running   0          18s   10.244.1.4   istio-
 * **`istio-cni-node`** sends the traffic of the ambient pods to ztunnel. It also has one pod per node.
 
 All of them should be `Running`. There is no sidecar and no waypoint yet: you add those together with your applications.
+
+## Come Back to the Cluster
+
+The cluster stays on your PC until you delete it. To use it again later, for example after a restart of your PC, start Docker Desktop first. Then point `kubectl` at the cluster, in case it uses another one by now. kind puts `kind-` in front of the name:
+
+```bash
+kubectl config use-context kind-istio-local
+```
+
+Check that the nodes are `Ready`:
+
+```bash
+kubectl get nodes
+```
+
+If `kubectl` can't connect, the nodes may not be running. They are containers, so start them with Docker, and check again after a minute:
+
+```bash
+docker start istio-local-control-plane istio-local-worker istio-local-worker2
+```
+
+If that doesn't help, delete the cluster as shown below, and create it again.
 
 ## Clean up
 
