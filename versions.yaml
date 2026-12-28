@@ -1,0 +1,19 @@
+# The versions all tutorials in this repository use. GitHub checks that the READMEs have the same
+# ones, and opens an issue when there is a new version of Istio (.github/workflows/versions.yml).
+# Istio decides, the others follow:
+
+# The latest release: https://github.com/istio/istio/releases
+istio: "1.32.2"
+
+# Supported by that Istio (https://istio.io/latest/docs/releases/supported-releases/), and at most
+# one minor version from the kubectl in Docker Desktop
+kubernetes: "1.36.4"
+
+# The latest release with an image for that Kubernetes: https://github.com/kubernetes-sigs/kind/releases
+kind: "0.33.0"
+
+# The version in the install guide of Istio: https://istio.io/latest/docs/ambient/getting-started/
+gateway-api: "1.7.0"
+
+# The latest release: https://docs.docker.com/desktop/release-notes/
+docker-desktop: "4.103.0"
