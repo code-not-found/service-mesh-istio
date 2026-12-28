@@ -1,5 +1,7 @@
 # Istio Service Mesh Tutorials
 
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+
 _These tutorials are also on [codenotfound.com](https://codenotfound.com/topics/service-mesh-istio/)._
 
 Hands-on tutorials that get you up and running with [Istio](https://istio.io/) on your own PC.
