@@ -2,15 +2,15 @@
 
 _This tutorial is also on [codenotfound.com](https://codenotfound.com/blog/istio-sidecar-hello-world/)._
 
-This hello world example puts two small applications in an [Istio](https://istio.io/) service mesh, with a sidecar next to each of them. Our `curl` pod calls our `httpbin` pod, in the same namespace of a local [Kubernetes](https://kubernetes.io/) cluster. We make the same call twice, first without Istio and then with it, and compare what arrives. Then we add a first routing rule, without touching either application.
+This hello world example puts two small applications in an [Istio](https://istio.io/) service mesh, in [sidecar mode](https://istio.io/latest/docs/overview/dataplane-modes/): each application gets a proxy next to it, the sidecar. One application calls the other, in the same namespace of a local [Kubernetes](https://kubernetes.io/) cluster. We make the same call twice, first without Istio and then with it, and compare what arrives. Then we add a first routing rule, without touching either application.
 
 ## What You Will Build
 
-Two applications on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) and a provider (`httpbin`), each with an Istio sidecar next to it. The headers that `httpbin` receives, and the logs of the two sidecars, show that the call goes through the mesh. A `VirtualService` then gives `httpbin` a `/hello` path that the application itself doesn't have.
+Two applications on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) and a provider (`httpbin`), each with an Istio sidecar next to it. The headers that `httpbin` receives, and the logs of the two sidecars, show that the call goes through the mesh. Then we add a [`VirtualService`](https://istio.io/latest/docs/concepts/traffic-management/#virtual-services): an Istio object with rules that say where a call goes, and what changes on the way. Ours takes a call to `/hello`, a path that `httpbin` doesn't have, and sends it to `/headers` instead.
 
 ## What You Need
 
-* About 9 minutes to read
+* About 12 minutes to read
 * A favourite text editor or IDE
 * The cluster with Istio from the [local setup example](../istio-local-setup/README.md), running
 
@@ -19,9 +19,9 @@ Two applications on the cluster of the [local setup example](../istio-local-setu
 
 ## What is Istio?
 
-When one application calls another, somebody has to encrypt the call, retry it when it fails, and log what happened. You can build that into every application. A **service mesh** does it outside the applications, in the network between them.
+[Istio](https://istio.io/latest/docs/overview/what-is-istio/) is an open source **service mesh**: a layer that you add on top of your existing applications, to secure, route and monitor the calls between them. You need few or no changes in the applications themselves.
 
-Istio is a service mesh for Kubernetes. In the mode we use here, it **puts a proxy next to every application**, in the same pod. That proxy is called a sidecar, and it is an [Envoy](https://www.envoyproxy.io/). All calls in and out of the application go through it. One central component, [istiod](https://istio.io/latest/docs/ops/deployment/architecture/#istiod), tells all the sidecars what to do.
+Istio does this with proxies that handle the calls. In sidecar mode, the one we use here, it **puts a proxy next to every application**, in the same pod. That proxy is called the sidecar, and it is an [Envoy](https://www.envoyproxy.io/). All calls in and out of the application go through it. One central component, [istiod](https://istio.io/latest/docs/ops/deployment/architecture/#istiod), tells all the sidecars what to do.
 
 ```mermaid
 flowchart LR
@@ -32,7 +32,7 @@ flowchart LR
     subgraph provider["httpbin pod"]
         p2["sidecar<br/>(Envoy)"] --> httpbin["httpbin"]
     end
-    p1 -- "encrypted" --> p2
+    p1 --> p2
     istiod -.-> p1
     istiod -.-> p2
 ```
@@ -60,7 +60,9 @@ istio-sidecar-hello-world
 └── README.md
 ```
 
-The applications are shorter versions of the [httpbin](https://github.com/istio/istio/tree/1.32.2/samples/httpbin) and [curl](https://github.com/istio/istio/tree/1.32.2/samples/curl) samples in the Istio repository. The Istio documentation uses the same two in many of its tasks. In older articles, the `curl` sample is called `sleep`.
+The applications are shorter versions of the [httpbin](https://github.com/istio/istio/tree/1.32.2/samples/httpbin) and [curl](https://github.com/istio/istio/tree/1.32.2/samples/curl) samples in the Istio repository. The Istio documentation uses the same two in many of its tasks.
+
+We first go through the files, and deploy them in [Run it](#run-it). They don't name a namespace: we choose that when we deploy them.
 
 ## Istio Setup
 
@@ -69,6 +71,8 @@ This example runs on the cluster of the [local setup example](../istio-local-set
 ```bash
 kubectl get pod -n istio-system
 ```
+
+The output should look like this, with other letters and numbers at the end of the names:
 
 ```text
 NAME                      READY   STATUS    RESTARTS   AGE
@@ -81,11 +85,11 @@ ztunnel-dd4ht             1/1     Running   0          46s
 ztunnel-h4ndn             1/1     Running   0          46s
 ```
 
-All pods should be `Running`. We need two of them here: `istiod`, which configures the sidecars, and `istio-cni-node`, which sends the traffic of a pod to its sidecar. `ztunnel` is only for ambient mode.
+All pods should be `Running`. We need two of them here: `istiod`, which configures the sidecars, and `istio-cni-node`, which sets up the network rules that redirect the traffic of a pod to its sidecar. `ztunnel` is only for ambient mode.
 
 The local setup also turned on the [access log](https://istio.io/latest/docs/tasks/observability/logs/access-log/): every sidecar logs the calls it handles, so we can look at them later.
 
-## Create the Provider
+## Define the Provider
 
 The provider is [go-httpbin](https://github.com/mccutchen/go-httpbin), a small web server made for testing HTTP clients. We use its `/headers` endpoint, which answers with the headers of the request it received. That makes it easy to see what the mesh adds.
 
@@ -135,12 +139,21 @@ spec:
         - containerPort: 8080
 ```
 
-This is plain Kubernetes: nothing in the file mentions Istio. Two parts matter once the mesh is there:
+This is plain Kubernetes: nothing in the file mentions Istio.
+
+A `Service` is a fixed name and address in front of the pods of an application. It receives a call on one port, and passes it on to a port of a pod. That is why there are two port numbers:
+
+* **`port: 8000`** is the port of the `Service`. The consumer calls this one: `http://httpbin:8000`.
+* **`targetPort: 8080`** is the port of the pod. This is where the application listens.
+
+So a call to port 8000 of the `Service` ends up at port 8080 of a pod. The two belong together because they are in the same item of the `ports` list, and the numbers can also be the same. The `selector` says which pods the `Service` passes its calls to: those with the label `app: httpbin`.
+
+Two other parts matter once the mesh is there:
 
 * The **`ServiceAccount`** becomes the [identity](https://istio.io/latest/docs/concepts/security/#istio-identity) of the application in the mesh.
-* The **port name** `http` tells Istio [which protocol](https://istio.io/latest/docs/ops/configuration/traffic-management/protocol-selection/) to expect.
+* The **name of the port**, `http`, tells Istio [which protocol](https://istio.io/latest/docs/ops/configuration/traffic-management/protocol-selection/) to expect.
 
-## Create the Consumer
+## Define the Consumer
 
 The consumer is a pod with the `curl` command in it. It sleeps, so that the pod keeps running and we can call `httpbin` from inside it.
 
@@ -174,9 +187,9 @@ spec:
         command: ["/bin/sleep", "infinity"]
 ```
 
-It has no `Service`, because nobody calls it.
+It has no `Service`, because nobody calls it. It does have a `ServiceAccount` of its own, and here that one matters most: the consumer makes the call, so its identity tells `httpbin` who is calling. We'll see it in the headers later.
 
-## Create the Route
+## Define the Route
 
 So far everything is plain Kubernetes. The last file is the only Istio one: a [`VirtualService`](https://istio.io/latest/docs/reference/config/networking/virtual-service/), which holds routing rules for calls to a host.
 
@@ -206,14 +219,12 @@ spec:
 * **The first rule** matches the path `/hello`, and changes it to `/headers` before the call is sent.
 * **The second rule** has no `match`, so it takes every other path. Without it, only `/hello` would still work.
 
-There is no `gateways` field. The rules then apply to the sidecars in the mesh, which is what we want for a call between two pods. Many examples do have one, because they route traffic that comes in from outside the cluster.
-
 > [!NOTE]
 > Istio can also be configured with the [Kubernetes Gateway API](https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/), and plans to make that the default in the future. We use a `VirtualService` here, because you will still meet it in many existing examples.
 
 ## How it works
 
-This is the call to `/hello`, once both pods have a sidecar and the route is there:
+In [Run it](#run-it), we make the first calls without Istio, or without the route. This diagram shows the last call, to `/hello`, with everything in place: both pods have a sidecar, and the route is there.
 
 ```mermaid
 sequenceDiagram
@@ -237,6 +248,8 @@ sequenceDiagram
 
 `curl` still calls `http://httpbin:8000`, the name and port of the Kubernetes `Service`. Its sidecar takes the call over on the way out, and applies the route. So the rule works on the side of the **caller**: a pod without a sidecar still gets a 404 for `/hello`.
 
+Kubernetes picks a worker node for each pod, so both pods can run on the same one. The call still goes through both sidecars.
+
 ## Run it
 
 Run the commands in the folder of this example. If you are still in the folder of another example, go there with:
@@ -247,24 +260,41 @@ cd ../istio-sidecar-hello-world
 
 ### Without the mesh
 
-Deploy both applications, and wait until they are `Running`:
+Create a namespace for this example. It keeps our applications apart from everything else on the cluster:
 
 ```bash
-kubectl apply -f httpbin.yaml -f curl.yaml
-kubectl get pod
+kubectl create namespace hello-world
 ```
+
+Deploy both applications in it. The `-n` option is short for `--namespace`, and says which namespace a command is for:
+
+```bash
+kubectl apply -n hello-world -f httpbin.yaml -f curl.yaml
+```
+
+Then look at the pods. If they aren't `Running` yet, wait a few seconds and try again:
+
+```bash
+kubectl get pod -n hello-world
+```
+
+You should see two pods:
 
 ```text
 NAME                       READY   STATUS    RESTARTS   AGE
-curl-c54f9f4cf-7fngw       1/1     Running   0          10s
-httpbin-66858df76d-6gvqx   1/1     Running   0          10s
+curl-c54f9f4cf-d7wbx       1/1     Running   0          8s
+httpbin-66858df76d-mvpfs   1/1     Running   0          8s
 ```
 
-`1/1` means that one of one containers is ready. Istio is installed, but these pods have no sidecar. Call `httpbin` from the `curl` pod:
+`1/1` means that one of one containers is ready. Istio is installed, but these pods have no sidecar.
+
+Now make the first call, from the consumer to the provider. With `kubectl exec` we run a command inside a pod: here, the `curl` command in the `curl` pod. It sends an HTTP request to `httpbin`, on the path `/headers`. That path tells `httpbin` to send back all the headers it received:
 
 ```bash
-kubectl exec deploy/curl -- curl -s http://httpbin:8000/headers
+kubectl exec -n hello-world deploy/curl -- curl -s http://httpbin:8000/headers
 ```
+
+The output should look like this:
 
 ```text
 {
@@ -282,34 +312,59 @@ kubectl exec deploy/curl -- curl -s http://httpbin:8000/headers
 }
 ```
 
-`httpbin` received three headers, all from `curl` itself.
+This is the response of `httpbin`, printed in our terminal. It received three headers, the ones that `curl` sends by default. For example, `User-Agent` shows the version of `curl` in our pod. Nothing was added on the way.
+
+> [!TIP]
+> You can try other calls in the same way. The [go-httpbin site](https://httpbingo.org/) lists the paths you can call, and the [curl manual](https://curl.se/docs/manpage.html) all the options. The one we use, `-s`, hides the progress meter.
 
 ### With the mesh
 
 A label on the namespace tells Istio to add a sidecar to its pods:
 
 ```bash
-kubectl label namespace default istio-injection=enabled
+kubectl label namespace hello-world istio-injection=enabled
 ```
 
-This changes nothing for the pods that are already running: Istio [adds the sidecar when a pod is created](https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/#automatic-sidecar-injection). So restart both applications to get new pods:
+Check that the label is there. The `-L` option shows the value of a label in a column of its own. We ask for both labels that can add pods to the mesh, `istio-injection` for sidecars and `istio.io/dataplane-mode` for ambient mode:
 
 ```bash
-kubectl rollout restart deployment/httpbin deployment/curl
-kubectl get pod
+kubectl get namespace hello-world -L istio-injection -L istio.io/dataplane-mode
 ```
+
+`ISTIO-INJECTION` should say `enabled`. `DATAPLANE-MODE` stays empty, because we don't use ambient mode here:
+
+```text
+NAME          STATUS   AGE   ISTIO-INJECTION   DATAPLANE-MODE
+hello-world   Active   40s   enabled
+```
+
+The label changes nothing for the pods that are already running: Istio [adds the sidecar when a pod is created](https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/#automatic-sidecar-injection). So restart both applications. Kubernetes then replaces their pods with new ones, and those do get a sidecar:
+
+```bash
+kubectl rollout restart -n hello-world deployment/httpbin deployment/curl
+```
+
+Look at the pods again:
+
+```bash
+kubectl get pod -n hello-world
+```
+
+Both pods should now show `2/2`:
 
 ```text
 NAME                       READY   STATUS    RESTARTS   AGE
-curl-65dfd586b6-rsxsq      2/2     Running   0          17s
-httpbin-665ddbb597-cmqgf   2/2     Running   0          17s
+curl-5ddd594778-njjqs      2/2     Running   0          8s
+httpbin-86f4bd6d45-m96rc   2/2     Running   0          8s
 ```
 
 The old pods can stay in the list for up to half a minute. The new ones show `2/2`: the application and its sidecar. Make the same call again:
 
 ```bash
-kubectl exec deploy/curl -- curl -s http://httpbin:8000/headers
+kubectl exec -n hello-world deploy/curl -- curl -s http://httpbin:8000/headers
 ```
+
+This time, the response should have more headers:
 
 ```text
 {
@@ -327,19 +382,19 @@ kubectl exec deploy/curl -- curl -s http://httpbin:8000/headers
       "1"
     ],
     "X-Forwarded-Client-Cert": [
-      "By=spiffe://cluster.local/ns/default/sa/httpbin;Hash=5fd6c9cd029e359ff2a29365b2e212330e41075690a0775b8187dd73de156f9d;Subject=\"\";URI=spiffe://cluster.local/ns/default/sa/curl"
+      "By=spiffe://cluster.local/ns/hello-world/sa/httpbin;Hash=87eca2478f3ad115640132ffa00a1aa48454f5de7083748376f603d54e4f5bd7;Subject=\"\";URI=spiffe://cluster.local/ns/hello-world/sa/curl"
     ],
     "X-Forwarded-Proto": [
       "http"
     ],
     "X-Request-Id": [
-      "026c9068-5795-4a96-b83e-c4129c4a8118"
+      "5ae01df0-9257-456f-97f3-2fe56d229e2b"
     ]
   }
 }
 ```
 
-The files and the command are the same, but four headers were added on the way. The interesting one is [`X-Forwarded-Client-Cert`](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/headers#x-forwarded-client-cert). The sidecars encrypted the call with [mutual TLS](https://istio.io/latest/docs/concepts/security/#mutual-tls-authentication), so both sides showed a certificate:
+The files and the command are the same, but four headers were added on the way. The interesting one is [`X-Forwarded-Client-Cert`](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/headers#x-forwarded-client-cert). The sidecars encrypted the call with [mutual TLS](https://istio.io/latest/docs/concepts/security/#mutual-tls-authentication), so both sides showed a certificate. We didn't set that up: between two sidecars, Istio [does it by default](https://istio.io/latest/docs/tasks/security/authentication/authn-policy/#auto-mutual-tls). The header shows both sides:
 
 * `URI=…/sa/curl` is who called: the `ServiceAccount` of our consumer.
 * `By=…/sa/httpbin` is who answered: the `ServiceAccount` of our provider.
@@ -349,32 +404,40 @@ The files and the command are the same, but four headers were added on the way. 
 Each sidecar is a container with the name `istio-proxy`, and logged the call. First the one next to `curl`:
 
 ```bash
-kubectl logs deploy/curl -c istio-proxy --tail=1
+kubectl logs -n hello-world deploy/curl -c istio-proxy --tail=1
 ```
 
+The output should be a line like this:
+
 ```text
-[2026-12-28T19:42:01.624Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 540 5 5 "-" "curl/8.16.0" "026c9068-5795-4a96-b83e-c4129c4a8118" "httpbin:8000" "10.244.2.6:8080" outbound|8000||httpbin.default.svc.cluster.local 10.244.2.7:47694 10.96.255.23:8000 10.244.2.7:51964 - default
+[2026-12-29T06:00:11.688Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 548 8 7 "-" "curl/8.16.0" "5ae01df0-9257-456f-97f3-2fe56d229e2b" "httpbin:8000" "10.244.2.22:8080" outbound|8000||httpbin.hello-world.svc.cluster.local 10.244.2.23:42472 10.96.206.236:8000 10.244.2.23:34724 - default
 ```
 
 Then the one next to `httpbin`:
 
 ```bash
-kubectl logs deploy/httpbin -c istio-proxy --tail=1
+kubectl logs -n hello-world deploy/httpbin -c istio-proxy --tail=1
 ```
+
+This should be a line about the same call:
 
 ```text
-[2026-12-28T19:42:01.626Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 540 0 0 "-" "curl/8.16.0" "026c9068-5795-4a96-b83e-c4129c4a8118" "httpbin:8000" "10.244.2.6:8080" inbound|8080|| 127.0.0.6:48724 10.244.2.6:8080 10.244.2.7:47694 outbound_.8000_._.httpbin.default.svc.cluster.local default
+[2026-12-29T06:00:11.692Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 548 1 0 "-" "curl/8.16.0" "5ae01df0-9257-456f-97f3-2fe56d229e2b" "httpbin:8000" "10.244.2.22:8080" inbound|8080|| 127.0.0.6:51048 10.244.2.22:8080 10.244.2.23:42472 outbound_.8000_._.httpbin.hello-world.svc.cluster.local default
 ```
 
-It is one call, seen twice: both lines have the same ID, `026c9068-…`, which is also the `X-Request-Id` that `httpbin` received. It leaves the first pod as `outbound`, and enters the second one as `inbound`.
+It is one call, seen twice: both lines have the same ID, `5ae01df0-…`, which is also the `X-Request-Id` that `httpbin` received. It leaves the first pod as `outbound`, to port 8000 of the `Service`, and enters the second one as `inbound`, on port 8080 of the pod.
+
+Both lines also say [`via_upstream`](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/response_code_details). It means that the `200` came from the upstream, the next stop of the call, and not from the sidecar itself. For the first sidecar, the upstream is the `httpbin` pod, where the second sidecar takes the call over. For that one, it is the `httpbin` application.
 
 ### Add the route
 
-`httpbin` has no `/hello` path. Try it, with `-i` to see the status:
+So far we called `/headers`, a path that `httpbin` has. It has no `/hello` path, so a call to that one should fail with `404 Not Found`. Try it, with `-i` to see the status of the response too:
 
 ```bash
-kubectl exec deploy/curl -- curl -s -i http://httpbin:8000/hello
+kubectl exec -n hello-world deploy/curl -- curl -s -i http://httpbin:8000/hello
 ```
+
+The first line should show the 404:
 
 ```text
 HTTP/1.1 404 Not Found
@@ -382,20 +445,29 @@ access-control-allow-credentials: true
 access-control-allow-origin: *
 content-type: text/plain; charset=utf-8
 x-content-type-options: nosniff
-date: Mon, 28 Dec 2026 19:42:04 GMT
+date: Tue, 29 Dec 2026 06:00:36 GMT
 content-length: 19
-x-envoy-upstream-service-time: 4
+x-envoy-upstream-service-time: 3
 server: envoy
 
 404 page not found
 ```
 
-Add the `VirtualService`, and make the call again:
+Now we let Istio change the call on its way. The rule in our `VirtualService` doesn't add a `/hello` path to `httpbin`: it **rewrites the path**. When `curl` calls `/hello`, its sidecar changes that to `/headers`, a path that does exist, and then sends the call to `httpbin`.
+
+Add the `VirtualService`:
 
 ```bash
-kubectl apply -f httpbin-virtual-service.yaml
-kubectl exec deploy/curl -- curl -s http://httpbin:8000/hello
+kubectl apply -n hello-world -f httpbin-virtual-service.yaml
 ```
+
+Then make the same call again, without `-i` this time:
+
+```bash
+kubectl exec -n hello-world deploy/curl -- curl -s http://httpbin:8000/hello
+```
+
+Instead of the 404, you should now see the headers:
 
 ```text
 {
@@ -416,27 +488,26 @@ kubectl exec deploy/curl -- curl -s http://httpbin:8000/hello
       "/hello"
     ],
     "X-Forwarded-Client-Cert": [
-      "By=spiffe://cluster.local/ns/default/sa/httpbin;Hash=5fd6c9cd029e359ff2a29365b2e212330e41075690a0775b8187dd73de156f9d;Subject=\"\";URI=spiffe://cluster.local/ns/default/sa/curl"
+      "By=spiffe://cluster.local/ns/hello-world/sa/httpbin;Hash=87eca2478f3ad115640132ffa00a1aa48454f5de7083748376f603d54e4f5bd7;Subject=\"\";URI=spiffe://cluster.local/ns/hello-world/sa/curl"
     ],
     "X-Forwarded-Proto": [
       "http"
     ],
     "X-Request-Id": [
-      "9459033d-f7a8-4f6e-8c55-cf5770463537"
+      "1ea1e873-4402-4488-94f0-755e61114a17"
     ]
   }
 }
 ```
 
-The call to `/hello` now gets the answer of `/headers`. We didn't restart anything: istiod sent the rule to the sidecars that are already running. The sidecar also keeps the path that `curl` asked for, in `X-Envoy-Original-Path`. If you still get the 404, wait a second and try again.
+`curl` called `/hello`, and got the answer of `/headers`. The sidecar keeps the path that `curl` asked for in a new header, `X-Envoy-Original-Path`. We didn't change or restart either application: istiod sent the rule to the sidecars that are already running. If you still get the 404, wait a second and try again.
 
 ### Clean up
 
-Remove the route, the applications and the label, and keep the cluster with Istio:
+Delete the namespace, with everything in it, and keep the cluster with Istio:
 
 ```bash
-kubectl delete -f httpbin-virtual-service.yaml -f httpbin.yaml -f curl.yaml
-kubectl label namespace default istio-injection-
+kubectl delete namespace hello-world
 ```
 
 Or delete the cluster, with everything in it:

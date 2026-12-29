@@ -4,13 +4,13 @@
 
 _These tutorials are also on [codenotfound.com](https://codenotfound.com/topics/service-mesh-istio/)._
 
-Hands-on tutorials that get you up and running with [Istio](https://istio.io/) on your own PC.
+Hands-on tutorials that get you up and running with [Istio](https://istio.io/), on a local cluster.
 
 The explanation of every tutorial lives in the `README.md` of its folder, right next to the YAML files it describes. All commands and their output come from a real cluster, with **Istio 1.32** and **Kubernetes 1.36**.
 
 ## What is Istio?
 
-When applications call each other, somebody has to encrypt the calls, decide where they go, and log what happened. A **service mesh** does that outside the applications, in the network between them. Istio is a service mesh for [Kubernetes](https://kubernetes.io/).
+[Istio](https://istio.io/latest/docs/overview/what-is-istio/) is an open source **service mesh**: a layer that you add on top of your existing applications, to secure, route and monitor the calls between them. You need few or no changes in the applications themselves. Istio runs on [Kubernetes](https://kubernetes.io/).
 
 Istio sends the calls through proxies, and has [two modes](https://istio.io/latest/docs/overview/dataplane-modes/) that differ in where those proxies run. In **sidecar mode**, every pod gets a proxy of its own. In **ambient mode**, the pods stay as they are: all pods on a node share one proxy, and you add a second one only where you need to work with HTTP.
 
