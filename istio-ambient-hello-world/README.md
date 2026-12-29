@@ -10,7 +10,7 @@ Two applications on the cluster of the [local setup example](../istio-local-setu
 
 ## What You Need
 
-* About 8 minutes to read
+* About 9 minutes to read
 * A favourite text editor or IDE
 * The cluster with Istio from the [local setup example](../istio-local-setup/README.md), running
 
@@ -63,9 +63,9 @@ istio-ambient-hello-world
 └── README.md
 ```
 
-`curl.yaml` and `httpbin.yaml` are the same files as in the [sidecar hello world example](../istio-sidecar-hello-world/README.md#create-the-provider), which explains them. They are plain Kubernetes, with nothing about Istio in them.
+`curl.yaml` and `httpbin.yaml` are the same files as in the [sidecar hello world example](../istio-sidecar-hello-world/README.md#define-the-provider), which explains them. They are plain Kubernetes, with nothing about Istio in them.
 
-## Create the Waypoint
+## Define the Waypoint
 
 A waypoint is a `Gateway`, one of the types of the [Gateway API](https://gateway-api.sigs.k8s.io/):
 
@@ -85,7 +85,7 @@ spec:
 * **`gatewayClassName: istio-waypoint`** tells Istio to run a waypoint for this `Gateway`. We don't write a `Deployment`: `istiod` creates it.
 * **`HBONE`**, on port 15008, is the [encrypted tunnel](https://istio.io/latest/docs/ambient/architecture/hbone/) between ztunnel and the waypoint.
 
-## Create the Route
+## Define the Route
 
 The route is an [`HTTPRoute`](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/), also from the Gateway API:
 
@@ -159,25 +159,47 @@ cd ../istio-ambient-hello-world
 
 ### Without the mesh
 
-Deploy both applications, and wait until they are ready:
+Create a namespace for this example:
 
 ```bash
-kubectl apply -f httpbin.yaml -f curl.yaml
-kubectl wait --for=condition=Ready pod --all --timeout=120s
-kubectl get pod
+kubectl create namespace hello-world
 ```
+
+If it already exists, you still have the sidecar example running: [clean that up](../istio-sidecar-hello-world/README.md#clean-up) first.
+
+Deploy both applications in it. The `-n` option is short for `--namespace`, and says which namespace a command is for:
+
+```bash
+kubectl apply -n hello-world -f httpbin.yaml -f curl.yaml
+```
+
+Wait until both pods are ready:
+
+```bash
+kubectl wait -n hello-world --for=condition=Ready pod --all --timeout=120s
+```
+
+Then look at them:
+
+```bash
+kubectl get pod -n hello-world
+```
+
+You should see two pods:
 
 ```text
 NAME                       READY   STATUS    RESTARTS   AGE
-curl-c54f9f4cf-gdqnj       1/1     Running   0          7s
-httpbin-66858df76d-b6k2q   1/1     Running   0          7s
+curl-c54f9f4cf-dk26g       1/1     Running   0          1s
+httpbin-66858df76d-k7fk2   1/1     Running   0          1s
 ```
 
 Call `httpbin` from the `curl` pod. It answers with the headers it received:
 
 ```bash
-kubectl exec deploy/curl -- curl -s http://httpbin:8000/headers
+kubectl exec -n hello-world deploy/curl -- curl -s http://httpbin:8000/headers
 ```
+
+The output should look like this:
 
 ```text
 {
@@ -202,22 +224,30 @@ These three headers all come from `curl` itself. If you get an error instead, `h
 A label on the namespace adds its pods to the mesh:
 
 ```bash
-kubectl label namespace default istio.io/dataplane-mode=ambient
-kubectl get pod
+kubectl label namespace hello-world istio.io/dataplane-mode=ambient
 ```
 
+Look at the pods again:
+
+```bash
+kubectl get pod -n hello-world
+```
+
+The output should look like this:
+
 ```text
-namespace/default labeled
 NAME                       READY   STATUS    RESTARTS   AGE
-curl-c54f9f4cf-gdqnj       1/1     Running   0          11s
-httpbin-66858df76d-b6k2q   1/1     Running   0          11s
+curl-c54f9f4cf-dk26g       1/1     Running   0          3s
+httpbin-66858df76d-k7fk2   1/1     Running   0          3s
 ```
 
 These are the **same pods as before**: same names, still `1/1`, and no restart. With sidecars, we had to restart them. Make the same call again:
 
 ```bash
-kubectl exec deploy/curl -- curl -s http://httpbin:8000/headers
+kubectl exec -n hello-world deploy/curl -- curl -s http://httpbin:8000/headers
 ```
+
+The response should be the same as before:
 
 ```text
 {
@@ -241,9 +271,11 @@ kubectl exec deploy/curl -- curl -s http://httpbin:8000/headers
 kubectl logs -n istio-system -l app=ztunnel --since=30s
 ```
 
+The output should have two lines like these. You may also see lines about ztunnel opening its ports in our pods:
+
 ```text
-2026-12-28T19:46:00.796702Z	info	access	connection complete	src.addr=10.244.2.13:35778 src.workload="curl-c54f9f4cf-gdqnj" src.namespace="default" src.identity="spiffe://cluster.local/ns/default/sa/curl" src.cluster="Kubernetes" dst.addr=10.244.2.12:15008 dst.hbone_addr=10.244.2.12:8080 dst.service="httpbin.default.svc.cluster.local" dst.workload="httpbin-66858df76d-b6k2q" dst.namespace="default" dst.identity="spiffe://cluster.local/ns/default/sa/httpbin" dst.cluster="Kubernetes" direction="inbound" bytes_sent=342 bytes_recv=83 duration="1ms"
-2026-12-28T19:46:00.796886Z	info	access	connection complete	src.addr=10.244.2.13:33890 src.workload="curl-c54f9f4cf-gdqnj" src.namespace="default" src.identity="spiffe://cluster.local/ns/default/sa/curl" src.cluster="Kubernetes" dst.addr=10.244.2.12:15008 dst.hbone_addr=10.244.2.12:8080 dst.service="httpbin.default.svc.cluster.local" dst.workload="httpbin-66858df76d-b6k2q" dst.namespace="default" dst.identity="spiffe://cluster.local/ns/default/sa/httpbin" dst.cluster="Kubernetes" direction="outbound" bytes_sent=83 bytes_recv=342 duration="2ms"
+2026-12-29T05:37:50.986166Z	info	access	connection complete	src.addr=10.244.2.11:58336 src.workload="curl-c54f9f4cf-dk26g" src.namespace="hello-world" src.identity="spiffe://cluster.local/ns/hello-world/sa/curl" src.cluster="Kubernetes" dst.addr=10.244.2.10:15008 dst.hbone_addr=10.244.2.10:8080 dst.service="httpbin.hello-world.svc.cluster.local" dst.workload="httpbin-66858df76d-k7fk2" dst.namespace="hello-world" dst.identity="spiffe://cluster.local/ns/hello-world/sa/httpbin" dst.cluster="Kubernetes" direction="inbound" bytes_sent=342 bytes_recv=83 duration="1ms"
+2026-12-29T05:37:50.986379Z	info	access	connection complete	src.addr=10.244.2.11:36830 src.workload="curl-c54f9f4cf-dk26g" src.namespace="hello-world" src.identity="spiffe://cluster.local/ns/hello-world/sa/curl" src.cluster="Kubernetes" dst.addr=10.244.2.10:15008 dst.hbone_addr=10.244.2.10:8080 dst.service="httpbin.hello-world.svc.cluster.local" dst.workload="httpbin-66858df76d-k7fk2" dst.namespace="hello-world" dst.identity="spiffe://cluster.local/ns/hello-world/sa/httpbin" dst.cluster="Kubernetes" direction="outbound" bytes_sent=83 bytes_recv=342 duration="4ms"
 ```
 
 It is one call, seen twice. The `outbound` line is ztunnel taking the call over from `curl`, and the `inbound` line is ztunnel delivering it to `httpbin`:
@@ -256,28 +288,44 @@ There is no path in these lines, because ztunnel doesn't read the HTTP. For that
 
 ### Add the waypoint
 
-Create the waypoint, and wait until its pod runs:
+Create the waypoint:
 
 ```bash
-kubectl apply -f waypoint.yaml
-kubectl rollout status deployment/waypoint
-kubectl get pod
+kubectl apply -n hello-world -f waypoint.yaml
 ```
 
+Wait until its pod runs:
+
+```bash
+kubectl rollout status -n hello-world deployment/waypoint
+```
+
+The last line should say that the waypoint is rolled out:
+
 ```text
-gateway.gateway.networking.k8s.io/waypoint created
 Waiting for deployment "waypoint" rollout to finish: 0 of 1 updated replicas are available...
 deployment "waypoint" successfully rolled out
-NAME                       READY   STATUS    RESTARTS   AGE
-curl-c54f9f4cf-gdqnj       1/1     Running   0          23s
-httpbin-66858df76d-b6k2q   1/1     Running   0          23s
-waypoint-748b5ff49-p27bt   1/1     Running   0          2s
+```
+
+Look at the pods again:
+
+```bash
+kubectl get pod -n hello-world
+```
+
+There should now be three:
+
+```text
+NAME                        READY   STATUS    RESTARTS   AGE
+curl-c54f9f4cf-dk26g        1/1     Running   0          10s
+httpbin-66858df76d-k7fk2    1/1     Running   0          10s
+waypoint-6cfffcdb77-hknwk   1/1     Running   0          2s
 ```
 
 No calls go through it yet. A label on the `Service` changes that:
 
 ```bash
-kubectl label service httpbin istio.io/use-waypoint=waypoint
+kubectl label -n hello-world service httpbin istio.io/use-waypoint=waypoint
 ```
 
 > [!WARNING]
@@ -286,8 +334,10 @@ kubectl label service httpbin istio.io/use-waypoint=waypoint
 Make the same call again:
 
 ```bash
-kubectl exec deploy/curl -- curl -s http://httpbin:8000/headers
+kubectl exec -n hello-world deploy/curl -- curl -s http://httpbin:8000/headers
 ```
+
+The response should now have two more headers:
 
 ```text
 {
@@ -305,7 +355,7 @@ kubectl exec deploy/curl -- curl -s http://httpbin:8000/headers
       "http"
     ],
     "X-Request-Id": [
-      "0c3cb2ec-e9be-4369-bf8c-0526e712feed"
+      "4ce504e8-1bbf-4344-bc03-9d8c7fd551e5"
     ]
   }
 }
@@ -314,22 +364,26 @@ kubectl exec deploy/curl -- curl -s http://httpbin:8000/headers
 The two headers that start with `X-` come from the waypoint. It logged the call as well:
 
 ```bash
-kubectl logs deploy/waypoint --tail=1
+kubectl logs -n hello-world deploy/waypoint --tail=1
 ```
+
+The output should be a line like this:
 
 ```text
-[2026-12-28T19:46:07.664Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 267 2 2 "-" "curl/8.16.0" "0c3cb2ec-e9be-4369-bf8c-0526e712feed" "httpbin:8000" "envoy://connect_originate/10.244.2.12:8080" inbound-vip|8000|http|httpbin.default.svc.cluster.local envoy://internal_client_address/ 10.96.47.0:8000 10.244.2.13:51432 - default
+[2026-12-29T05:37:57.596Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 267 2 2 "-" "curl/8.16.0" "4ce504e8-1bbf-4344-bc03-9d8c7fd551e5" "httpbin:8000" "envoy://connect_originate/10.244.2.10:8080" inbound-vip|8000|http|httpbin.hello-world.svc.cluster.local envoy://internal_client_address/ 10.96.209.69:8000 10.244.2.11:58962 - default
 ```
 
-This line does have the path, `GET /headers`, and the same ID as the `X-Request-Id` that `httpbin` received: `0c3cb2ec-…`.
+This line does have the path, `GET /headers`, and the same ID as the `X-Request-Id` that `httpbin` received: `4ce504e8-…`.
 
 ### Add the route
 
 `httpbin` has no `/hello` path. Try it, with `-i` to see the status:
 
 ```bash
-kubectl exec deploy/curl -- curl -s -i http://httpbin:8000/hello
+kubectl exec -n hello-world deploy/curl -- curl -s -i http://httpbin:8000/hello
 ```
+
+The answer should be a 404:
 
 ```text
 HTTP/1.1 404 Not Found
@@ -337,24 +391,30 @@ access-control-allow-credentials: true
 access-control-allow-origin: *
 content-type: text/plain; charset=utf-8
 x-content-type-options: nosniff
-date: Mon, 28 Dec 2026 19:46:09 GMT
+date: Tue, 29 Dec 2026 05:37:59 GMT
 content-length: 19
 x-envoy-upstream-service-time: 0
 server: istio-envoy
-x-envoy-decorator-operation: httpbin.default.svc.cluster.local:8000/*
+x-envoy-decorator-operation: httpbin.hello-world.svc.cluster.local:8000/*
 
 404 page not found
 ```
 
-Add the `HTTPRoute`, and make the call again:
+Add the `HTTPRoute`:
 
 ```bash
-kubectl apply -f httpbin-http-route.yaml
-kubectl exec deploy/curl -- curl -s http://httpbin:8000/hello
+kubectl apply -n hello-world -f httpbin-http-route.yaml
 ```
 
+Then make the call again:
+
+```bash
+kubectl exec -n hello-world deploy/curl -- curl -s http://httpbin:8000/hello
+```
+
+The output should now look like this:
+
 ```text
-httproute.gateway.networking.k8s.io/httpbin created
 {
   "headers": {
     "Accept": [
@@ -373,7 +433,7 @@ httproute.gateway.networking.k8s.io/httpbin created
       "http"
     ],
     "X-Request-Id": [
-      "3721bab6-d8c6-4346-b215-3187447fe0d4"
+      "0b545deb-0c8d-4a87-9845-288da157b14b"
     ]
   }
 }
@@ -383,11 +443,10 @@ The call to `/hello` now gets the answer of `/headers`. The waypoint keeps the p
 
 ### Clean up
 
-Remove the route, the waypoint, the applications and the label, and keep the cluster with Istio:
+Delete the namespace, with everything in it, and keep the cluster with Istio:
 
 ```bash
-kubectl delete -f httpbin-http-route.yaml -f waypoint.yaml -f httpbin.yaml -f curl.yaml
-kubectl label namespace default istio.io/dataplane-mode-
+kubectl delete namespace hello-world
 ```
 
 Or delete the cluster, with everything in it:

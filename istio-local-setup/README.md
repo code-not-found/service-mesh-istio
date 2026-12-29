@@ -251,6 +251,8 @@ kind also points `kubectl` at the new cluster, so you can ask for its nodes:
 kubectl get nodes
 ```
 
+The output should look like this:
+
 ```text
 NAME                        STATUS   ROLES           AGE   VERSION
 istio-local-control-plane   Ready    control-plane   28s   v1.36.4
@@ -273,6 +275,8 @@ The Gateway API only adds new types to Kubernetes, and doesn't start any pods. S
 ```bash
 kubectl api-resources --api-group=gateway.networking.k8s.io
 ```
+
+The output should look like this:
 
 ```text
 NAME                 SHORTNAMES   APIVERSION                     NAMESPACED   KIND
@@ -306,6 +310,8 @@ Istio runs in a namespace of its own, `istio-system`. The `-o wide` option also 
 ```bash
 kubectl get pod -n istio-system -o wide
 ```
+
+The output should look like this, with other letters and numbers at the end of the names:
 
 ```text
 NAME                      READY   STATUS    RESTARTS   AGE   IP           NODE                        NOMINATED NODE   READINESS GATES
