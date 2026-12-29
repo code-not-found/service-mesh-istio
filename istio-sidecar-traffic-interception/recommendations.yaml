@@ -1,0 +1,44 @@
+# Based on Istio's httpbin sample (Apache License 2.0):
+# https://github.com/istio/istio/tree/1.32.2/samples/httpbin
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: recommendations
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: recommendations
+  labels:
+    app: recommendations
+spec:
+  ports:
+  - name: http
+    port: 80
+    targetPort: 8080
+  selector:
+    app: recommendations
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recommendations
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: recommendations
+  template:
+    metadata:
+      labels:
+        app: recommendations
+    spec:
+      serviceAccountName: recommendations
+      containers:
+      - name: recommendations
+        image: docker.io/mccutchen/go-httpbin:v2.15.0
+        env:
+        - name: USE_REAL_HOSTNAME
+          value: "true"
+        ports:
+        - containerPort: 8080

@@ -1,0 +1,27 @@
+# Based on Istio's curl sample (Apache License 2.0):
+# https://github.com/istio/istio/tree/1.32.2/samples/curl
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: shop
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: shop
+  template:
+    metadata:
+      labels:
+        app: shop
+    spec:
+      terminationGracePeriodSeconds: 0
+      serviceAccountName: shop
+      containers:
+      - name: shop
+        image: docker.io/curlimages/curl:8.16.0
+        command: ["/bin/sleep", "infinity"]
