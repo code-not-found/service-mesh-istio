@@ -1,21 +1,21 @@
 apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata:
-  name: recommendations
+  name: httpbin
 spec:
   hosts:
-  - recommendations
+  - httpbin
   http:
   - name: to-hostname
     match:
     - uri:
-        exact: /recommendations
+        exact: /hello
     rewrite:
       uri: /hostname
     route:
     - destination:
-        host: recommendations
+        host: httpbin
   - name: other-paths
     route:
     - destination:
-        host: recommendations
+        host: httpbin

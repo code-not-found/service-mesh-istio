@@ -3,25 +3,25 @@
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: shop
+  name: curl
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: shop
+  name: curl
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: shop
+      app: curl
   template:
     metadata:
       labels:
-        app: shop
+        app: curl
     spec:
       terminationGracePeriodSeconds: 0
-      serviceAccountName: shop
+      serviceAccountName: curl
       containers:
-      - name: shop
+      - name: curl
         image: docker.io/curlimages/curl:8.16.0
         command: ["/bin/sleep", "infinity"]

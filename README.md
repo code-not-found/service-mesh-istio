@@ -43,7 +43,7 @@ What happens to a call between two applications in the mesh, and how to look at 
 
 | Tutorial | What you will learn |
 | --- | --- |
-| [Istio Sidecar Traffic Interception Example](istio-sidecar-traffic-interception/README.md) | See the network rules that send a call to the sidecar, and follow it with `istioctl proxy-config` through listeners, routes, clusters and endpoints |
+| [Istio Sidecar Traffic Flow Example](istio-sidecar-traffic-flow/README.md) | See the network rules that send a call to the sidecar, and follow it with `istioctl proxy-config` through listeners, routes, clusters and endpoints |
 
 ## Requirements
 
