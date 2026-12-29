@@ -248,6 +248,8 @@ sequenceDiagram
 
 `curl` still calls `http://httpbin:8000`, the name and port of the Kubernetes `Service`. Its sidecar takes the call over on the way out, and applies the route. So the rule works on the side of the **caller**: a pod without a sidecar still gets a 404 for `/hello`.
 
+Kubernetes picks a worker node for each pod, so both pods can run on the same one. The call still goes through both sidecars.
+
 ## Run it
 
 Run the commands in the folder of this example. If you are still in the folder of another example, go there with:

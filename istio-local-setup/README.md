@@ -137,16 +137,13 @@ We use 4.103.0. To install it on Windows:
 
 On macOS and Linux, follow the [Docker docs](https://docs.docker.com/get-started/get-docker/).
 
-With Docker Desktop running, check the kernel that your containers get, also on macOS and Linux:
+On Windows, also check the kernel that your containers get, with Docker Desktop running:
 
 ```bash
 docker info --format '{{.KernelVersion}}'
 ```
 
-The version it prints should be **6.6 or later**, for ambient mode. If it's older:
-
-* **On Windows,** update WSL as described above, and restart Windows.
-* **On macOS and Linux,** update Docker Desktop, which brings its own kernel.
+The version it prints should be **6.6 or later**, for ambient mode. If it's older, update WSL as [described above](#wsl-windows-only), and restart Windows.
 
 > [!NOTE]
 > Docker Desktop can also run a Kubernetes cluster itself, in its settings. We don't use it, so leave it off. With kind, the cluster is the same for everyone, and you can throw it away with one command.
