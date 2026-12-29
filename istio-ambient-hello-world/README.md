@@ -6,11 +6,11 @@ This hello world example puts two small applications in an [Istio](https://istio
 
 ## What You Will Build
 
-Two applications on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) and a provider (`httpbin`). We add them to the mesh without restarting them, and see in the log of the shared proxy that the call between them is encrypted. Then we put a [waypoint](https://istio.io/latest/docs/ambient/usage/waypoint/) in front of `httpbin`: a second proxy, which can read the HTTP. Last, we add an [`HTTPRoute`](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/): an object with rules that say where a call goes, and what changes on the way. Ours sends a call to `/hello`, a path that `httpbin` doesn't have, to one that it does have.
+Two applications on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) and a provider (`httpbin`). We add them to the mesh without restarting them, and see in the log of the shared proxy that the call between them is encrypted. Then we put a [waypoint](https://istio.io/latest/docs/ambient/usage/waypoint/) in front of `httpbin`: a second proxy, which can read the HTTP. Last, we add an [`HTTPRoute`](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/): an object with rules that say where a call goes, and what changes on the way. Ours takes a call to `/hello`, a path that `httpbin` doesn't have, and sends it to `/headers` instead.
 
 ## What You Need
 
-* About 12 minutes to read
+* About 14 minutes to read
 * A favourite text editor or IDE
 * The cluster with Istio from the [local setup example](../istio-local-setup/README.md), running
 
@@ -65,9 +65,9 @@ istio-ambient-hello-world
 └── README.md
 ```
 
-`curl.yaml` and `httpbin.yaml` are the same files as in the [sidecar hello world example](../istio-sidecar-hello-world/README.md#define-the-provider), which explains them. They are plain Kubernetes, with nothing about Istio in them.
+The applications are shorter versions of the [httpbin](https://github.com/istio/istio/tree/1.32.2/samples/httpbin) and [curl](https://github.com/istio/istio/tree/1.32.2/samples/curl) samples in the Istio repository. The Istio documentation uses the same two in many of its tasks.
 
-We first go through the two other files, and deploy everything in [Run it](#run-it). The files don't name a namespace: we choose that when we deploy them.
+We first go through the files, and deploy them in [Run it](#run-it). They don't name a namespace: we choose that when we deploy them.
 
 ## Istio Setup
 
@@ -94,9 +94,109 @@ All pods should be `Running`. We need all three parts here: `istiod`, which conf
 
 The local setup also installed the Gateway API, which we need for the waypoint and the route. And it turned on the [access log](https://istio.io/latest/docs/tasks/observability/logs/access-log/), so the waypoint logs the calls it handles.
 
+## Define the Provider
+
+The provider is [go-httpbin](https://github.com/mccutchen/go-httpbin), a small web server made for testing HTTP clients. We use its `/headers` endpoint, which answers with the headers of the request it received. That makes it easy to see what the mesh adds.
+
+```yaml
+# Based on Istio's httpbin sample (Apache License 2.0):
+# https://github.com/istio/istio/tree/1.32.2/samples/httpbin
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: httpbin
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: httpbin
+  labels:
+    app: httpbin
+spec:
+  ports:
+  - name: http
+    port: 8000
+    targetPort: 8080
+  selector:
+    app: httpbin
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: httpbin
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: httpbin
+      version: v1
+  template:
+    metadata:
+      labels:
+        app: httpbin
+        version: v1
+    spec:
+      serviceAccountName: httpbin
+      containers:
+      - name: httpbin
+        image: docker.io/mccutchen/go-httpbin:v2.15.0
+        ports:
+        - containerPort: 8080
+```
+
+This is plain Kubernetes: nothing in the file mentions Istio.
+
+A `Service` is a fixed name and address in front of the pods of an application. It receives a call on one port, and passes it on to a port of a pod. That is why there are two port numbers:
+
+* **`port: 8000`** is the port of the `Service`. The consumer calls this one: `http://httpbin:8000`.
+* **`targetPort: 8080`** is the port of the pod. This is where the application listens.
+
+So a call to port 8000 of the `Service` ends up at port 8080 of a pod. The two belong together because they are in the same item of the `ports` list, and the numbers can also be the same. The `selector` says which pods the `Service` passes its calls to: those with the label `app: httpbin`.
+
+Two other parts matter once the mesh is there:
+
+* The **`ServiceAccount`** becomes the [identity](https://istio.io/latest/docs/concepts/security/#istio-identity) of the application in the mesh.
+* The **name of the port**, `http`, tells Istio [which protocol](https://istio.io/latest/docs/ops/configuration/traffic-management/protocol-selection/) to expect.
+
+## Define the Consumer
+
+The consumer is a pod with the `curl` command in it. It sleeps, so that the pod keeps running and we can call `httpbin` from inside it.
+
+```yaml
+# Based on Istio's curl sample (Apache License 2.0):
+# https://github.com/istio/istio/tree/1.32.2/samples/curl
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: curl
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: curl
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: curl
+  template:
+    metadata:
+      labels:
+        app: curl
+    spec:
+      terminationGracePeriodSeconds: 0
+      serviceAccountName: curl
+      containers:
+      - name: curl
+        image: docker.io/curlimages/curl:8.16.0
+        command: ["/bin/sleep", "infinity"]
+```
+
+It has no `Service`, because nobody calls it. It does have a `ServiceAccount` of its own, and here that one matters most: the consumer makes the call, and its identity shows who that is. We'll see it in the log of ztunnel later.
+
 ## Define the Waypoint
 
-A waypoint is a `Gateway`, one of the types of the [Gateway API](https://gateway-api.sigs.k8s.io/):
+So far everything is plain Kubernetes. The last two files are for the mesh. The first one is the waypoint: a `Gateway`, one of the types of the [Gateway API](https://gateway-api.sigs.k8s.io/):
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -202,13 +302,7 @@ Deploy both applications in it. The `-n` option is short for `--namespace`, and 
 kubectl apply -n hello-world -f httpbin.yaml -f curl.yaml
 ```
 
-Wait until both pods are ready:
-
-```bash
-kubectl wait -n hello-world --for=condition=Ready pod --all --timeout=120s
-```
-
-Then look at them:
+Then look at the pods. If they aren't `Running` yet, wait a few seconds and try again:
 
 ```bash
 kubectl get pod -n hello-world
@@ -222,7 +316,7 @@ curl-c54f9f4cf-p87p4       1/1     Running   0          7s
 httpbin-66858df76d-t2px7   1/1     Running   0          7s
 ```
 
-These pods aren't in the mesh yet.
+`1/1` means that one of one containers is ready. Istio is installed, but these pods aren't in the mesh yet.
 
 Now make the first call, from the consumer to the provider. With `kubectl exec` we run a command inside a pod: here, the `curl` command in the `curl` pod. It sends an HTTP request to `httpbin`, on the path `/headers`. That path tells `httpbin` to send back all the headers it received:
 
@@ -261,17 +355,17 @@ A label on the namespace adds its pods to the mesh:
 kubectl label namespace hello-world istio.io/dataplane-mode=ambient
 ```
 
-Check that the label is there. The `-L` option shows its value in a column of its own:
+Check that the label is there. The `-L` option shows the value of a label in a column of its own. We ask for both labels that can add pods to the mesh, `istio-injection` for sidecars and `istio.io/dataplane-mode` for ambient mode:
 
 ```bash
-kubectl get namespace hello-world -L istio.io/dataplane-mode
+kubectl get namespace hello-world -L istio-injection -L istio.io/dataplane-mode
 ```
 
-The last column should say `ambient`:
+`DATAPLANE-MODE` should say `ambient`. `ISTIO-INJECTION` stays empty, because we don't use sidecars here:
 
 ```text
-NAME          STATUS   AGE   DATAPLANE-MODE
-hello-world   Active   19s   ambient
+NAME          STATUS   AGE   ISTIO-INJECTION   DATAPLANE-MODE
+hello-world   Active   17s                     ambient
 ```
 
 With sidecars, we now had to restart the applications. In ambient mode that isn't needed: `istio-cni-node` sees the label, and [adds the running pods](https://istio.io/latest/docs/ambient/architecture/traffic-redirection/) to the mesh. Look at the pods again:

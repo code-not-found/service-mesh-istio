@@ -6,7 +6,7 @@ This hello world example puts two small applications in an [Istio](https://istio
 
 ## What You Will Build
 
-Two applications on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) and a provider (`httpbin`), each with an Istio sidecar next to it. The headers that `httpbin` receives, and the logs of the two sidecars, show that the call goes through the mesh. Then we add a [`VirtualService`](https://istio.io/latest/docs/concepts/traffic-management/#virtual-services): an Istio object with rules that say where a call goes, and what changes on the way. Ours sends a call to `/hello`, a path that `httpbin` doesn't have, to one that it does have.
+Two applications on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) and a provider (`httpbin`), each with an Istio sidecar next to it. The headers that `httpbin` receives, and the logs of the two sidecars, show that the call goes through the mesh. Then we add a [`VirtualService`](https://istio.io/latest/docs/concepts/traffic-management/#virtual-services): an Istio object with rules that say where a call goes, and what changes on the way. Ours takes a call to `/hello`, a path that `httpbin` doesn't have, and sends it to `/headers` instead.
 
 ## What You Need
 
@@ -323,17 +323,17 @@ A label on the namespace tells Istio to add a sidecar to its pods:
 kubectl label namespace hello-world istio-injection=enabled
 ```
 
-Check that the label is there. The `-L` option shows its value in a column of its own:
+Check that the label is there. The `-L` option shows the value of a label in a column of its own. We ask for both labels that can add pods to the mesh, `istio-injection` for sidecars and `istio.io/dataplane-mode` for ambient mode:
 
 ```bash
-kubectl get namespace hello-world -L istio-injection
+kubectl get namespace hello-world -L istio-injection -L istio.io/dataplane-mode
 ```
 
-The last column should say `enabled`:
+`ISTIO-INJECTION` should say `enabled`. `DATAPLANE-MODE` stays empty, because we don't use ambient mode here:
 
 ```text
-NAME          STATUS   AGE   ISTIO-INJECTION
-hello-world   Active   41s   enabled
+NAME          STATUS   AGE   ISTIO-INJECTION   DATAPLANE-MODE
+hello-world   Active   40s   enabled
 ```
 
 The label changes nothing for the pods that are already running: Istio [adds the sidecar when a pod is created](https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/#automatic-sidecar-injection). So restart both applications. Kubernetes then replaces their pods with new ones, and those do get a sidecar:
