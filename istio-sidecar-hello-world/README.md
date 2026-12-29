@@ -280,8 +280,8 @@ You should see two pods:
 
 ```text
 NAME                       READY   STATUS    RESTARTS   AGE
-curl-c54f9f4cf-5474h       1/1     Running   0          2s
-httpbin-66858df76d-2rhrh   1/1     Running   0          2s
+curl-c54f9f4cf-d7wbx       1/1     Running   0          8s
+httpbin-66858df76d-mvpfs   1/1     Running   0          8s
 ```
 
 `1/1` means that one of one containers is ready. Istio is installed, but these pods have no sidecar.
@@ -332,8 +332,8 @@ kubectl get namespace hello-world -L istio-injection
 The last column should say `enabled`:
 
 ```text
-NAME          STATUS   AGE     ISTIO-INJECTION
-hello-world   Active   5m44s   enabled
+NAME          STATUS   AGE   ISTIO-INJECTION
+hello-world   Active   41s   enabled
 ```
 
 The label changes nothing for the pods that are already running: Istio [adds the sidecar when a pod is created](https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/#automatic-sidecar-injection). So restart both applications. Kubernetes then replaces their pods with new ones, and those do get a sidecar:
@@ -351,9 +351,9 @@ kubectl get pod -n hello-world
 Both pods should now show `2/2`:
 
 ```text
-NAME                      READY   STATUS    RESTARTS   AGE
-curl-7d7d8cb776-27mx2     2/2     Running   0          5s
-httpbin-5bc996bf9-q4smx   2/2     Running   0          5s
+NAME                       READY   STATUS    RESTARTS   AGE
+curl-5ddd594778-njjqs      2/2     Running   0          8s
+httpbin-86f4bd6d45-m96rc   2/2     Running   0          8s
 ```
 
 The old pods can stay in the list for up to half a minute. The new ones show `2/2`: the application and its sidecar. Make the same call again:
@@ -380,13 +380,13 @@ This time, the response should have more headers:
       "1"
     ],
     "X-Forwarded-Client-Cert": [
-      "By=spiffe://cluster.local/ns/hello-world/sa/httpbin;Hash=8fe849309a155d6e3e792f034fdcc9a11f567594b0099cb47880515333c2686a;Subject=\"\";URI=spiffe://cluster.local/ns/hello-world/sa/curl"
+      "By=spiffe://cluster.local/ns/hello-world/sa/httpbin;Hash=87eca2478f3ad115640132ffa00a1aa48454f5de7083748376f603d54e4f5bd7;Subject=\"\";URI=spiffe://cluster.local/ns/hello-world/sa/curl"
     ],
     "X-Forwarded-Proto": [
       "http"
     ],
     "X-Request-Id": [
-      "4af4113f-5b6e-4c49-8b5e-cc282a37bd35"
+      "5ae01df0-9257-456f-97f3-2fe56d229e2b"
     ]
   }
 }
@@ -408,7 +408,7 @@ kubectl logs -n hello-world deploy/curl -c istio-proxy --tail=1
 The output should be a line like this:
 
 ```text
-[2026-12-29T05:37:20.342Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 548 6 5 "-" "curl/8.16.0" "4af4113f-5b6e-4c49-8b5e-cc282a37bd35" "httpbin:8000" "10.244.2.9:8080" outbound|8000||httpbin.hello-world.svc.cluster.local 10.244.2.8:38516 10.96.25.242:8000 10.244.2.8:54398 - default
+[2026-12-29T06:00:11.688Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 548 8 7 "-" "curl/8.16.0" "5ae01df0-9257-456f-97f3-2fe56d229e2b" "httpbin:8000" "10.244.2.22:8080" outbound|8000||httpbin.hello-world.svc.cluster.local 10.244.2.23:42472 10.96.206.236:8000 10.244.2.23:34724 - default
 ```
 
 Then the one next to `httpbin`:
@@ -420,10 +420,10 @@ kubectl logs -n hello-world deploy/httpbin -c istio-proxy --tail=1
 This should be a line about the same call:
 
 ```text
-[2026-12-29T05:37:20.344Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 548 0 0 "-" "curl/8.16.0" "4af4113f-5b6e-4c49-8b5e-cc282a37bd35" "httpbin:8000" "10.244.2.9:8080" inbound|8080|| 127.0.0.6:42182 10.244.2.9:8080 10.244.2.8:38516 outbound_.8000_._.httpbin.hello-world.svc.cluster.local default
+[2026-12-29T06:00:11.692Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 548 1 0 "-" "curl/8.16.0" "5ae01df0-9257-456f-97f3-2fe56d229e2b" "httpbin:8000" "10.244.2.22:8080" inbound|8080|| 127.0.0.6:51048 10.244.2.22:8080 10.244.2.23:42472 outbound_.8000_._.httpbin.hello-world.svc.cluster.local default
 ```
 
-It is one call, seen twice: both lines have the same ID, `4af4113f-…`, which is also the `X-Request-Id` that `httpbin` received. It leaves the first pod as `outbound`, to port 8000 of the `Service`, and enters the second one as `inbound`, on port 8080 of the pod.
+It is one call, seen twice: both lines have the same ID, `5ae01df0-…`, which is also the `X-Request-Id` that `httpbin` received. It leaves the first pod as `outbound`, to port 8000 of the `Service`, and enters the second one as `inbound`, on port 8080 of the pod.
 
 Both lines also say [`via_upstream`](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/response_code_details). It means that the `200` came from the upstream, the next stop of the call, and not from the sidecar itself. For the first sidecar, the upstream is the `httpbin` pod, where the second sidecar takes the call over. For that one, it is the `httpbin` application.
 
@@ -443,7 +443,7 @@ access-control-allow-credentials: true
 access-control-allow-origin: *
 content-type: text/plain; charset=utf-8
 x-content-type-options: nosniff
-date: Tue, 29 Dec 2026 05:37:22 GMT
+date: Tue, 29 Dec 2026 06:00:36 GMT
 content-length: 19
 x-envoy-upstream-service-time: 3
 server: envoy
@@ -486,13 +486,13 @@ Instead of the 404, you should now see the headers:
       "/hello"
     ],
     "X-Forwarded-Client-Cert": [
-      "By=spiffe://cluster.local/ns/hello-world/sa/httpbin;Hash=8fe849309a155d6e3e792f034fdcc9a11f567594b0099cb47880515333c2686a;Subject=\"\";URI=spiffe://cluster.local/ns/hello-world/sa/curl"
+      "By=spiffe://cluster.local/ns/hello-world/sa/httpbin;Hash=87eca2478f3ad115640132ffa00a1aa48454f5de7083748376f603d54e4f5bd7;Subject=\"\";URI=spiffe://cluster.local/ns/hello-world/sa/curl"
     ],
     "X-Forwarded-Proto": [
       "http"
     ],
     "X-Request-Id": [
-      "c11a284d-652a-4c78-addc-4edd45fe0aef"
+      "1ea1e873-4402-4488-94f0-755e61114a17"
     ]
   }
 }
