@@ -2,15 +2,15 @@
 
 _This tutorial is also on [codenotfound.com](https://codenotfound.com/blog/istio-ambient-hello-world/)._
 
-This hello world example adds two small applications to an [Istio](https://istio.io/) service mesh in [ambient mode](https://istio.io/latest/docs/ambient/overview/), which works without sidecars. Our `curl` pod calls our `httpbin` pod, in the same namespace of a local [Kubernetes](https://kubernetes.io/) cluster. We add the mesh in two steps, first the encryption and then the part that understands HTTP, and look at the same call after each step.
+This hello world example puts two small applications in an [Istio](https://istio.io/) service mesh, in [ambient mode](https://istio.io/latest/docs/overview/dataplane-modes/): the applications don't get a proxy next to them, but share one on their node. One application calls the other, in the same namespace of a local [Kubernetes](https://kubernetes.io/) cluster. We add the mesh in two steps, first the encryption and then the part that understands HTTP, and make the same call after each step. Then we add a first routing rule, without touching either application.
 
 ## What You Will Build
 
-Two applications on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) and a provider (`httpbin`). We add them to the mesh without restarting them, and put a waypoint in front of `httpbin`. An `HTTPRoute` then gives `httpbin` a `/hello` path that the application itself doesn't have.
+Two applications on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) and a provider (`httpbin`). We add them to the mesh without restarting them, and see in the log of the shared proxy that the call between them is encrypted. Then we put a [waypoint](https://istio.io/latest/docs/ambient/usage/waypoint/) in front of `httpbin`: a second proxy, which can read the HTTP. Last, we add an [`HTTPRoute`](https://gateway-api.sigs.k8s.io/reference/api-types/httproute/): an object with rules that say where a call goes, and what changes on the way. Ours sends a call to `/hello`, a path that `httpbin` doesn't have, to one that it does have.
 
 ## What You Need
 
-* About 9 minutes to read
+* About 12 minutes to read
 * A favourite text editor or IDE
 * The cluster with Istio from the [local setup example](../istio-local-setup/README.md), running
 
@@ -19,7 +19,7 @@ Two applications on the cluster of the [local setup example](../istio-local-setu
 
 ## What is Ambient Mode?
 
-A service mesh takes work such as encryption, logging and routing out of your applications, and does it in the network between them. The [sidecar hello world example](../istio-sidecar-hello-world/README.md) explains this, and puts a proxy in **every pod**. Ambient mode leaves the pods as they are, and splits the work over two other proxies:
+[Istio](https://istio.io/latest/docs/overview/what-is-istio/) is an open source **service mesh**: a layer that you add on top of your existing applications, to secure, route and monitor the calls between them. It does this with proxies that handle the calls. In sidecar mode, which the [sidecar hello world example](../istio-sidecar-hello-world/README.md) shows, every pod gets a proxy of its own. [Ambient mode](https://istio.io/latest/docs/ambient/overview/) leaves the pods as they are, and splits the work over two other proxies:
 
 * **[ztunnel](https://istio.io/latest/docs/ambient/architecture/data-plane/)** runs once on every node, and is shared by all pods there. It encrypts the calls and knows who is calling, but doesn't read the HTTP inside them.
 * **A [waypoint](https://istio.io/latest/docs/ambient/usage/waypoint/)** does read the HTTP, so it can log paths and route calls. It is an [Envoy](https://www.envoyproxy.io/), like a sidecar, but in a pod of its own. You **only add one where you need it**.
@@ -38,8 +38,8 @@ flowchart LR
         httpbin["httpbin"]
     end
     curl --> z1
-    z1 -- "encrypted" --> w
-    w -- "encrypted" --> z2
+    z1 --> w
+    w --> z2
     z2 --> httpbin
 ```
 
@@ -49,10 +49,12 @@ We build this from left to right: first the ztunnels, then the waypoint between 
 
 Tools used:
 
-* kind 0.33
+* Istio 1.32
 * Kubernetes 1.36
 * Gateway API 1.7
-* Istio 1.32
+* kind 0.33
+
+The example has one file per application, one for the waypoint and one for the route:
 
 ```text
 istio-ambient-hello-world
@@ -64,6 +66,33 @@ istio-ambient-hello-world
 ```
 
 `curl.yaml` and `httpbin.yaml` are the same files as in the [sidecar hello world example](../istio-sidecar-hello-world/README.md#define-the-provider), which explains them. They are plain Kubernetes, with nothing about Istio in them.
+
+We first go through the two other files, and deploy everything in [Run it](#run-it). The files don't name a namespace: we choose that when we deploy them.
+
+## Istio Setup
+
+This example runs on the cluster of the [local setup example](../istio-local-setup/README.md), so follow that one first. Then check that Istio is running:
+
+```bash
+kubectl get pod -n istio-system
+```
+
+The output should look like this, with other letters and numbers at the end of the names:
+
+```text
+NAME                      READY   STATUS    RESTARTS   AGE
+istio-cni-node-6nmhh      1/1     Running   0          80s
+istio-cni-node-8brwp      1/1     Running   0          80s
+istio-cni-node-sln6v      1/1     Running   0          80s
+istiod-59cf577bbb-zn6g9   1/1     Running   0          80s
+ztunnel-8dl9t             1/1     Running   0          46s
+ztunnel-dd4ht             1/1     Running   0          46s
+ztunnel-h4ndn             1/1     Running   0          46s
+```
+
+All pods should be `Running`. We need all three parts here: `istiod`, which configures the proxies, `istio-cni-node`, which sets up the network rules that redirect the traffic of a pod to ztunnel, and `ztunnel` itself.
+
+The local setup also installed the Gateway API, which we need for the waypoint and the route. And it turned on the [access log](https://istio.io/latest/docs/tasks/observability/logs/access-log/), so the waypoint logs the calls it handles.
 
 ## Define the Waypoint
 
@@ -128,7 +157,7 @@ spec:
 
 ## How it works
 
-This is the call to `/hello`, once the waypoint and the route are there:
+In [Run it](#run-it), we make the first calls without the mesh, the waypoint or the route. This diagram shows the last call, to `/hello`, with everything in place: both pods are in the mesh, the waypoint is running, and the route is there.
 
 ```mermaid
 sequenceDiagram
@@ -159,7 +188,7 @@ cd ../istio-ambient-hello-world
 
 ### Without the mesh
 
-Create a namespace for this example:
+Create a namespace for this example. It keeps our applications apart from everything else on the cluster:
 
 ```bash
 kubectl create namespace hello-world
@@ -189,11 +218,13 @@ You should see two pods:
 
 ```text
 NAME                       READY   STATUS    RESTARTS   AGE
-curl-c54f9f4cf-dk26g       1/1     Running   0          1s
-httpbin-66858df76d-k7fk2   1/1     Running   0          1s
+curl-c54f9f4cf-p87p4       1/1     Running   0          7s
+httpbin-66858df76d-t2px7   1/1     Running   0          7s
 ```
 
-Call `httpbin` from the `curl` pod. It answers with the headers it received:
+These pods aren't in the mesh yet.
+
+Now make the first call, from the consumer to the provider. With `kubectl exec` we run a command inside a pod: here, the `curl` command in the `curl` pod. It sends an HTTP request to `httpbin`, on the path `/headers`. That path tells `httpbin` to send back all the headers it received:
 
 ```bash
 kubectl exec -n hello-world deploy/curl -- curl -s http://httpbin:8000/headers
@@ -217,7 +248,10 @@ The output should look like this:
 }
 ```
 
-These three headers all come from `curl` itself. If you get an error instead, `httpbin` is still starting: wait a second and try again.
+This is the response of `httpbin`, printed in our terminal. It received three headers, the ones that `curl` sends by default. For example, `User-Agent` shows the version of `curl` in our pod. Nothing was added on the way. If you get an error instead, `httpbin` is still starting: wait a second and try again.
+
+> [!TIP]
+> You can try other calls in the same way. The [go-httpbin site](https://httpbingo.org/) lists the paths you can call, and the [curl manual](https://curl.se/docs/manpage.html) all the options. The one we use, `-s`, hides the progress meter.
 
 ### Add the encryption
 
@@ -227,21 +261,34 @@ A label on the namespace adds its pods to the mesh:
 kubectl label namespace hello-world istio.io/dataplane-mode=ambient
 ```
 
-Look at the pods again:
+Check that the label is there. The `-L` option shows its value in a column of its own:
+
+```bash
+kubectl get namespace hello-world -L istio.io/dataplane-mode
+```
+
+The last column should say `ambient`:
+
+```text
+NAME          STATUS   AGE   DATAPLANE-MODE
+hello-world   Active   19s   ambient
+```
+
+With sidecars, we now had to restart the applications. In ambient mode that isn't needed: `istio-cni-node` sees the label, and [adds the running pods](https://istio.io/latest/docs/ambient/architecture/traffic-redirection/) to the mesh. Look at the pods again:
 
 ```bash
 kubectl get pod -n hello-world
 ```
 
-The output should look like this:
+They should be the same pods as before:
 
 ```text
 NAME                       READY   STATUS    RESTARTS   AGE
-curl-c54f9f4cf-dk26g       1/1     Running   0          3s
-httpbin-66858df76d-k7fk2   1/1     Running   0          3s
+curl-c54f9f4cf-p87p4       1/1     Running   0          19s
+httpbin-66858df76d-t2px7   1/1     Running   0          19s
 ```
 
-These are the **same pods as before**: same names, still `1/1`, and no restart. With sidecars, we had to restart them. Make the same call again:
+The names didn't change, and there is no second container: they still show `1/1`. Make the same call again:
 
 ```bash
 kubectl exec -n hello-world deploy/curl -- curl -s http://httpbin:8000/headers
@@ -274,21 +321,21 @@ kubectl logs -n istio-system -l app=ztunnel --since=30s
 The output should have two lines like these. You may also see lines about ztunnel opening its ports in our pods:
 
 ```text
-2026-12-29T05:37:50.986166Z	info	access	connection complete	src.addr=10.244.2.11:58336 src.workload="curl-c54f9f4cf-dk26g" src.namespace="hello-world" src.identity="spiffe://cluster.local/ns/hello-world/sa/curl" src.cluster="Kubernetes" dst.addr=10.244.2.10:15008 dst.hbone_addr=10.244.2.10:8080 dst.service="httpbin.hello-world.svc.cluster.local" dst.workload="httpbin-66858df76d-k7fk2" dst.namespace="hello-world" dst.identity="spiffe://cluster.local/ns/hello-world/sa/httpbin" dst.cluster="Kubernetes" direction="inbound" bytes_sent=342 bytes_recv=83 duration="1ms"
-2026-12-29T05:37:50.986379Z	info	access	connection complete	src.addr=10.244.2.11:36830 src.workload="curl-c54f9f4cf-dk26g" src.namespace="hello-world" src.identity="spiffe://cluster.local/ns/hello-world/sa/curl" src.cluster="Kubernetes" dst.addr=10.244.2.10:15008 dst.hbone_addr=10.244.2.10:8080 dst.service="httpbin.hello-world.svc.cluster.local" dst.workload="httpbin-66858df76d-k7fk2" dst.namespace="hello-world" dst.identity="spiffe://cluster.local/ns/hello-world/sa/httpbin" dst.cluster="Kubernetes" direction="outbound" bytes_sent=83 bytes_recv=342 duration="4ms"
+2026-12-29T05:56:08.595186Z	info	access	connection complete	src.addr=10.244.2.18:37440 src.workload="curl-c54f9f4cf-p87p4" src.namespace="hello-world" src.identity="spiffe://cluster.local/ns/hello-world/sa/curl" src.cluster="Kubernetes" dst.addr=10.244.2.17:15008 dst.hbone_addr=10.244.2.17:8080 dst.service="httpbin.hello-world.svc.cluster.local" dst.workload="httpbin-66858df76d-t2px7" dst.namespace="hello-world" dst.identity="spiffe://cluster.local/ns/hello-world/sa/httpbin" dst.cluster="Kubernetes" direction="inbound" bytes_sent=342 bytes_recv=83 duration="1ms"
+2026-12-29T05:56:08.595407Z	info	access	connection complete	src.addr=10.244.2.18:33736 src.workload="curl-c54f9f4cf-p87p4" src.namespace="hello-world" src.identity="spiffe://cluster.local/ns/hello-world/sa/curl" src.cluster="Kubernetes" dst.addr=10.244.2.17:15008 dst.hbone_addr=10.244.2.17:8080 dst.service="httpbin.hello-world.svc.cluster.local" dst.workload="httpbin-66858df76d-t2px7" dst.namespace="hello-world" dst.identity="spiffe://cluster.local/ns/hello-world/sa/httpbin" dst.cluster="Kubernetes" direction="outbound" bytes_sent=83 bytes_recv=342 duration="4ms"
 ```
 
 It is one call, seen twice. The `outbound` line is ztunnel taking the call over from `curl`, and the `inbound` line is ztunnel delivering it to `httpbin`:
 
 * **`src.identity`** is who called: `…/sa/curl`, the `ServiceAccount` of our consumer.
 * **`dst.identity`** is who answered: `…/sa/httpbin`, the `ServiceAccount` of our provider.
-* **`dst.addr`** ends with port 15008, the encrypted tunnel.
+* **`dst.addr`** ends with port 15008, the encrypted tunnel. We didn't set that up: between two pods in the mesh, ztunnel [always uses it](https://istio.io/latest/docs/ambient/architecture/data-plane/).
 
 There is no path in these lines, because ztunnel doesn't read the HTTP. For that we need the waypoint.
 
 ### Add the waypoint
 
-Create the waypoint:
+Now we add the second proxy, the one that does read the HTTP. Create the waypoint:
 
 ```bash
 kubectl apply -n hello-world -f waypoint.yaml
@@ -303,7 +350,6 @@ kubectl rollout status -n hello-world deployment/waypoint
 The last line should say that the waypoint is rolled out:
 
 ```text
-Waiting for deployment "waypoint" rollout to finish: 0 of 1 updated replicas are available...
 deployment "waypoint" successfully rolled out
 ```
 
@@ -317,15 +363,28 @@ There should now be three:
 
 ```text
 NAME                        READY   STATUS    RESTARTS   AGE
-curl-c54f9f4cf-dk26g        1/1     Running   0          10s
-httpbin-66858df76d-k7fk2    1/1     Running   0          10s
-waypoint-6cfffcdb77-hknwk   1/1     Running   0          2s
+curl-c54f9f4cf-p87p4        1/1     Running   0          35s
+httpbin-66858df76d-t2px7    1/1     Running   0          35s
+waypoint-6cfffcdb77-5l9zn   1/1     Running   0          7s
 ```
 
 No calls go through it yet. A label on the `Service` changes that:
 
 ```bash
 kubectl label -n hello-world service httpbin istio.io/use-waypoint=waypoint
+```
+
+Check this label too:
+
+```bash
+kubectl get service -n hello-world httpbin -L istio.io/use-waypoint
+```
+
+The last column should have the name of our waypoint:
+
+```text
+NAME      TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)    AGE   USE-WAYPOINT
+httpbin   ClusterIP   10.96.223.224   <none>        8000/TCP   41s   waypoint
 ```
 
 > [!WARNING]
@@ -355,7 +414,7 @@ The response should now have two more headers:
       "http"
     ],
     "X-Request-Id": [
-      "4ce504e8-1bbf-4344-bc03-9d8c7fd551e5"
+      "8beb265d-fa7f-4d6c-9d00-d6200c6da193"
     ]
   }
 }
@@ -370,20 +429,22 @@ kubectl logs -n hello-world deploy/waypoint --tail=1
 The output should be a line like this:
 
 ```text
-[2026-12-29T05:37:57.596Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 267 2 2 "-" "curl/8.16.0" "4ce504e8-1bbf-4344-bc03-9d8c7fd551e5" "httpbin:8000" "envoy://connect_originate/10.244.2.10:8080" inbound-vip|8000|http|httpbin.hello-world.svc.cluster.local envoy://internal_client_address/ 10.96.209.69:8000 10.244.2.11:58962 - default
+[2026-12-29T05:56:30.391Z] "GET /headers HTTP/1.1" 200 - via_upstream - "-" 0 267 3 2 "-" "curl/8.16.0" "8beb265d-fa7f-4d6c-9d00-d6200c6da193" "httpbin:8000" "envoy://connect_originate/10.244.2.17:8080" inbound-vip|8000|http|httpbin.hello-world.svc.cluster.local envoy://internal_client_address/ 10.96.223.224:8000 10.244.2.18:40770 - default
 ```
 
-This line does have the path, `GET /headers`, and the same ID as the `X-Request-Id` that `httpbin` received: `4ce504e8-…`.
+This line does have the path, `GET /headers`, and the same ID as the `X-Request-Id` that `httpbin` received: `8beb265d-…`.
+
+It also says [`via_upstream`](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/response_code_details). It means that the `200` came from the upstream, the next stop of the call, and not from the waypoint itself. Here, the upstream is the `httpbin` pod.
 
 ### Add the route
 
-`httpbin` has no `/hello` path. Try it, with `-i` to see the status:
+So far we called `/headers`, a path that `httpbin` has. It has no `/hello` path, so a call to that one should fail with `404 Not Found`. Try it, with `-i` to see the status of the response too:
 
 ```bash
 kubectl exec -n hello-world deploy/curl -- curl -s -i http://httpbin:8000/hello
 ```
 
-The answer should be a 404:
+The first line should show the 404:
 
 ```text
 HTTP/1.1 404 Not Found
@@ -391,7 +452,7 @@ access-control-allow-credentials: true
 access-control-allow-origin: *
 content-type: text/plain; charset=utf-8
 x-content-type-options: nosniff
-date: Tue, 29 Dec 2026 05:37:59 GMT
+date: Tue, 29 Dec 2026 05:56:36 GMT
 content-length: 19
 x-envoy-upstream-service-time: 0
 server: istio-envoy
@@ -400,19 +461,21 @@ x-envoy-decorator-operation: httpbin.hello-world.svc.cluster.local:8000/*
 404 page not found
 ```
 
+Now we let Istio change the call on its way. The rule in our `HTTPRoute` doesn't add a `/hello` path to `httpbin`: it **rewrites the path**. When `curl` calls `/hello`, the waypoint changes that to `/headers`, a path that does exist, and then sends the call to `httpbin`.
+
 Add the `HTTPRoute`:
 
 ```bash
 kubectl apply -n hello-world -f httpbin-http-route.yaml
 ```
 
-Then make the call again:
+Then make the same call again, without `-i` this time:
 
 ```bash
 kubectl exec -n hello-world deploy/curl -- curl -s http://httpbin:8000/hello
 ```
 
-The output should now look like this:
+Instead of the 404, you should now see the headers:
 
 ```text
 {
@@ -433,13 +496,13 @@ The output should now look like this:
       "http"
     ],
     "X-Request-Id": [
-      "0b545deb-0c8d-4a87-9845-288da157b14b"
+      "6a3be07a-83c4-4c49-a333-4cdcd2be93c0"
     ]
   }
 }
 ```
 
-The call to `/hello` now gets the answer of `/headers`. The waypoint keeps the path that `curl` asked for in `X-Envoy-Original-Path`. If you still get the 404, wait a second and try again.
+`curl` called `/hello`, and got the answer of `/headers`. The waypoint keeps the path that `curl` asked for in a new header, `X-Envoy-Original-Path`. We didn't change or restart either application: istiod sent the rule to the waypoint that is already running. If you still get the 404, wait a second and try again.
 
 ### Clean up
 
