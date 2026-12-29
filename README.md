@@ -4,7 +4,7 @@
 
 _These tutorials are also on [codenotfound.com](https://codenotfound.com/topics/service-mesh-istio/)._
 
-Hands-on tutorials that get you up and running with [Istio](https://istio.io/) on your own PC.
+Hands-on tutorials that get you up and running with [Istio](https://istio.io/), on a local cluster.
 
 The explanation of every tutorial lives in the `README.md` of its folder, right next to the YAML files it describes. All commands and their output come from a real cluster, with **Istio 1.32** and **Kubernetes 1.36**.
 

@@ -2,7 +2,7 @@
 
 _This tutorial is also on [codenotfound.com](https://codenotfound.com/blog/istio-local-setup/)._
 
-This example sets up a local [Kubernetes](https://kubernetes.io/) cluster with [Istio](https://istio.io/), to try things out on your own PC. We set it up in a way that you can use it for both sidecar and ambient examples, the [two modes](https://istio.io/latest/docs/overview/dataplane-modes/) of Istio.
+This example creates a local [Kubernetes](https://kubernetes.io/) cluster with [Istio](https://istio.io/) on it, so you can try things out without a cloud account. The same cluster works for both sidecar and ambient examples, the [two modes](https://istio.io/latest/docs/overview/dataplane-modes/) of Istio.
 
 ## What You Will Build
 
@@ -10,7 +10,7 @@ A cluster of three nodes, with Istio running on it. Most examples in this reposi
 
 ## What You Need
 
-* About 9 minutes to read
+* About 10 minutes to read
 * A favourite text editor or IDE
 * Windows, macOS or Linux, with at least 8 GB of memory
 
@@ -21,7 +21,12 @@ The next sections install the rest.
 
 ## The Cluster We Build
 
-The cluster has three nodes: one for Kubernetes itself, and two workers for everything else. Each node is a Docker container on your PC. This is what runs on them after this tutorial:
+A Kubernetes cluster is a group of nodes. Usually a node is a server, but here each one is a Docker container. We create three, of two kinds:
+
+* **One control plane node** runs Kubernetes itself. It keeps track of what should run in the cluster, and picks a node for each pod.
+* **Two worker nodes** run the pods of your applications.
+
+Istio isn't installed on one of these nodes, but on the cluster: its parts are pods too, spread over the nodes. This is what runs where after this tutorial:
 
 ```mermaid
 flowchart TB
@@ -43,7 +48,11 @@ flowchart TB
     end
 ```
 
-The three parts of Istio are `istiod`, which controls everything, `istio-cni-node`, which sends the traffic of a pod to its proxy, and `ztunnel`, the proxy of ambient mode. The last two run on every node. There is only one `istiod`, and Kubernetes picks the worker it runs on, so on your PC it can be the other one.
+Istio has three parts:
+
+* **`istiod`** is the control plane of Istio, which is something else than the control plane of Kubernetes: it configures the proxies. There is only one, and it runs on a worker, because Kubernetes keeps normal pods off its control plane node. Which of the two workers can differ in your cluster.
+* **`ztunnel`** is the proxy of ambient mode. It runs once on every node, but [listens inside the network of each pod](https://istio.io/latest/docs/ambient/architecture/traffic-redirection/) that is in ambient mode there.
+* **`istio-cni-node`** sets up the network rules in a pod that redirect its traffic to the proxy: the sidecar, or ztunnel. The traffic itself doesn't go through it. It also runs on every node.
 
 ## General Project Overview
 
@@ -94,7 +103,7 @@ Look at the line `Kernel version`:
 * **6.6 or later:** nothing to do, go on with Docker Desktop.
 
 > [!WARNING]
-> Don't skip this check. With an older kernel, Istio installs without an error and sidecar mode works, but the pods in ambient mode never start: they stay in `ContainerCreating`. Those kernels miss a part called `CONNMARK`, which Istio uses to send the traffic of a pod to ztunnel.
+> Don't skip this check. With an older kernel, Istio installs without an error and sidecar mode works, but the pods in ambient mode never start: they stay in `ContainerCreating`. Those kernels miss a part called `CONNMARK`, which Istio [needs for ambient mode](https://istio.io/latest/docs/ops/deployment/platform-requirements/#kernel-module-requirements-on-cluster-nodes). Microsoft [turned it on](https://github.com/microsoft/WSL2-Linux-Kernel/blob/linux-msft-wsl-6.6.y/arch/x86/configs/config-wsl) in version 6.6 of the WSL kernel.
 
 ### Docker Desktop
 
@@ -134,17 +143,13 @@ With Docker Desktop running, check the kernel that your containers get, also on 
 docker info --format '{{.KernelVersion}}'
 ```
 
-```text
-6.18.58.1-microsoft-standard-WSL2
-```
-
-It should be **6.6 or later**, for ambient mode. If it's older:
+The version it prints should be **6.6 or later**, for ambient mode. If it's older:
 
 * **On Windows,** update WSL as described above, and restart Windows.
 * **On macOS and Linux,** update Docker Desktop, which brings its own kernel.
 
 > [!NOTE]
-> Docker Desktop can also run a Kubernetes cluster itself, in its settings. We don't use it, so leave it off. With kind, the cluster is the same on every PC, and you can throw it away with one command.
+> Docker Desktop can also run a Kubernetes cluster itself, in its settings. We don't use it, so leave it off. With kind, the cluster is the same for everyone, and you can throw it away with one command.
 
 ### kind
 
@@ -321,7 +326,7 @@ All of them should be `Running`. There is no sidecar and no waypoint yet: you ad
 
 ## Come Back to the Cluster
 
-The cluster stays on your PC until you delete it. To use it again later, for example after a restart of your PC, start Docker Desktop first. Then point `kubectl` at the cluster, in case it uses another one by now. kind puts `kind-` in front of the name:
+The cluster stays until you delete it. To use it again later, for example after a restart of your computer, start Docker Desktop first. Then point `kubectl` at the cluster, in case it uses another one by now. kind puts `kind-` in front of the name:
 
 ```bash
 kubectl config use-context kind-istio-local
