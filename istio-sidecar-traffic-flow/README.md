@@ -2,15 +2,15 @@
 
 _This tutorial is also on [codenotfound.com](https://codenotfound.com/blog/istio-sidecar-traffic-flow/)._
 
-This example follows one call through an [Istio](https://istio.io/) sidecar, step by step. One application calls another, and never finds out that a proxy sits in between. We look at the network rules that catch the call, and then use four `istioctl` commands to read what the proxy does with it: `listeners`, `routes`, `clusters` and `endpoints`.
+This example follows one call between two applications in an [Istio](https://istio.io/) service mesh, step by step. Each application has a proxy next to it, the sidecar, and the call goes through both: out through the first one, and in through the second. We look at the network rules that catch the call, and then use four `istioctl` commands to read what the sidecars do with it: `listeners`, `routes`, `clusters` and `endpoints`.
 
 ## What You Will Build
 
-Two applications on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) and a provider (`httpbin`), each with an Istio sidecar next to it. We print the network rules inside the `curl` pod, and then ask its sidecar where a call goes, one step at a time. At the end we break the call on purpose, and use the same four commands to find the step where it stops.
+Two applications on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) and a provider (`httpbin`), each with an Istio sidecar next to it. We print the network rules inside the `curl` pod, and then ask its sidecar where a call goes, one step at a time. Then we go to the other side, where the call arrives, and see how the sidecar of `httpbin` hands it to the application. At the end we break the call on purpose, and use the same four commands to find the step where it stops.
 
 ## What You Need
 
-* About 19 minutes to read
+* About 21 minutes to read
 * A favourite text editor or IDE
 * The cluster with Istio from the [local setup example](../istio-local-setup/README.md), running
 
@@ -19,7 +19,7 @@ Two applications on the cluster of the [local setup example](../istio-local-setu
 
 ## How Does a Sidecar Handle Traffic?
 
-In sidecar mode, Istio puts a proxy in every pod: the sidecar, which is an [Envoy](https://www.envoyproxy.io/). All calls in and out of the application should go through it, but the application doesn't know that. It calls `http://httpbin`, as it always did. So something has to **catch the call and hand it to the sidecar**. That is traffic interception.
+In sidecar mode, Istio puts a proxy in every pod: the sidecar, which is an [Envoy](https://www.envoyproxy.io/). All calls in and out of the application should go through it, so something has to **catch the call and hand it to the sidecar**. That is traffic interception.
 
 Istio does it with the network rules of Linux, called [iptables](https://man7.org/linux/man-pages/man8/iptables.8.html). Every pod has a network of its own, with its own rules. Istio adds rules there that change the destination of a call: what goes out is sent to port 15001 of the pod, and what comes in to port 15006. Envoy [listens on both](https://istio.io/latest/docs/ops/deployment/application-requirements/#ports-used-by-istio).
 
@@ -28,19 +28,19 @@ From there on, Envoy decides. It works through [four kinds of configuration](htt
 ```mermaid
 flowchart TB
     subgraph consumer["curl pod"]
-        curl["curl"] --> rules1["network rules<br/>catch the call"]
+        curl["curl"] --> rules1["network rules<br/>(catch the call)"]
         subgraph envoy1["sidecar (Envoy)"]
-            listener1["listener<br/>where it comes in"] --> route1["route<br/>which rule matches"]
-            route1 --> cluster1["cluster<br/>which service"]
-            cluster1 --> endpoint1["endpoint<br/>which pod"]
+            listener1["listener<br/>(where it comes in)"] --> route1["route<br/>(which rule matches)"]
+            route1 --> cluster1["cluster<br/>(which service)"]
+            cluster1 --> endpoint1["endpoint<br/>(which pod)"]
         end
         rules1 --> listener1
     end
     subgraph provider["httpbin pod"]
-        rules2["network rules<br/>catch the call"]
+        rules2["network rules<br/>(catch the call)"]
         subgraph envoy2["sidecar (Envoy)"]
-            listener2["listener<br/>where it comes in"] --> route2["route<br/>the same for every path"]
-            route2 --> cluster2["cluster<br/>the application in this pod"]
+            listener2["listener<br/>(where it comes in)"] --> route2["route<br/>(the same for every path)"]
+            route2 --> cluster2["cluster<br/>(the application in this pod)"]
         end
         rules2 --> listener2
         cluster2 --> httpbin["httpbin"]
@@ -112,7 +112,7 @@ The local setup also turned on the [access log](https://istio.io/latest/docs/tas
 
 ## Define the Provider
 
-The provider is [go-httpbin](https://github.com/mccutchen/go-httpbin), a small web server made for testing HTTP clients. We use its `/hostname` endpoint, which answers with the name of the machine it runs on. In Kubernetes, that is the name of the pod.
+The provider is [go-httpbin](https://github.com/mccutchen/go-httpbin), a small web server made for testing HTTP clients. We use its [`/hostname`](https://httpbingo.org/#ENDPOINTS) endpoint, which answers with the name of the machine it runs on. In Kubernetes, that is the name of the pod.
 
 ```yaml
 # Based on Istio's httpbin sample (Apache License 2.0):
@@ -233,7 +233,7 @@ spec:
 
 * **`hosts`** says which calls the rules are for: the ones to our `Service`, `httpbin`.
 * **`to-hostname`** matches the path `/hello`, and rewrites it.
-* **`other-paths`** has no `match`, so it takes everything else.
+* **`other-paths`** has no `match`, so it takes everything else. That is why it comes last: the first rule that matches is the one that is used.
 
 The names of the two rules are optional. We add them because Envoy writes them in its log.
 
@@ -257,15 +257,20 @@ sequenceDiagram
     R1->>P1: sent to 15001 instead
     Note over P1: listener: port 80<br/>route: /hello becomes /hostname<br/>cluster: httpbin<br/>endpoint: one of the two pods
     P1->>R1: GET /hostname, to that pod, port 8080
-    Note over R1: comes from the sidecar:<br/>let it through
+    Note over R1: comes from the sidecar<br/>(user 1337): let it through
     R1->>R2: encrypted (mutual TLS)
     R2->>P2: sent to 15006 instead
     Note over P2: listener: port 15006<br/>route: the same for every path<br/>cluster: httpbin in this pod
-    P2->>H: GET /hostname, port 8080
+    P2->>R2: GET /hostname, to httpbin, port 8080
+    Note over R2: comes from the sidecar<br/>(127.0.0.6): let it through
+    R2->>H: GET /hostname, port 8080
     H-->>C: 200, back through both sidecars
 ```
 
-The sidecar's own call leaves the pod through the same network rules. If they caught that one too, it would go round in circles. That is why the sidecar runs as a user of its own, with the number 1337, and one of the rules lets everything from that user through.
+Each sidecar also makes a call of its own, and that one passes the same network rules. If they caught it too, it would go round in circles. So there are two rules that let it through:
+
+* **On the side of `curl`**, the sidecar calls another pod. The rules recognise it by the user it runs as, which has the number [1337](https://istio.io/latest/docs/ops/deployment/application-requirements/#pod-requirements).
+* **On the side of `httpbin`**, the sidecar calls the application in its own pod. The rules recognise it by the address it calls from, [`127.0.0.6`](https://github.com/istio/istio/blob/1.32.2/tools/istio-iptables/pkg/capture/run.go#L306-L308).
 
 ## Run it
 
@@ -282,6 +287,8 @@ Create a namespace for this example. It keeps our applications apart from everyt
 ```bash
 kubectl create namespace traffic-flow
 ```
+
+If it already exists, you still have the ambient example running: [clean that up](../istio-ambient-traffic-flow/README.md#clean-up) first.
 
 Deploy both applications in it. The `-n` option is short for `--namespace`, and says which namespace a command is for:
 
@@ -304,10 +311,10 @@ httpbin-6d957cd7f-52fg9   1/1     Running   0          12s
 httpbin-6d957cd7f-mfxkm   1/1     Running   0          12s
 ```
 
-Make the first call, from the consumer to the provider. With `kubectl exec` we run a command inside a pod: here, the `curl` command in the `curl` pod. The `-w` option makes `curl` also print the address it connected to:
+Make the first call, from the consumer to the provider. With `kubectl exec` we run a command inside a pod: here, the `curl` command in the `curl` pod. The `-s` option hides the progress meter:
 
 ```bash
-kubectl exec -n traffic-flow deploy/curl -- curl -s -w "connected to %{remote_ip}:%{remote_port}\n" http://httpbin/hostname
+kubectl exec -n traffic-flow deploy/curl -- curl -s http://httpbin/hostname
 ```
 
 One of the two `httpbin` pods should answer with its name:
@@ -316,23 +323,11 @@ One of the two `httpbin` pods should answer with its name:
 {
   "hostname": "httpbin-6d957cd7f-mfxkm"
 }
-connected to 10.96.228.95:80
 ```
 
-The address is the one of the `Service`. Compare it with the `CLUSTER-IP` here:
+We called the `Service`, and [Kubernetes picked the pod](https://kubernetes.io/docs/reference/networking/virtual-ips/). With the mesh, the sidecar does that instead.
 
-```bash
-kubectl get service -n traffic-flow
-```
-
-The two should be the same:
-
-```text
-NAME      TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)   AGE
-httpbin   ClusterIP   10.96.228.95   <none>        80/TCP    36s
-```
-
-Now look at the network rules in the pod. Our `curl` image doesn't have the tool for that, so we add a [temporary container](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/#ephemeral-container) to the running pod with `kubectl debug`. It shares the network of the pod, so it sees the same rules:
+For that, the call first has to get to the sidecar, with the network rules in the pod itself. We didn't add the pod to the mesh yet, so they shouldn't be there. Our `curl` image doesn't have the tool to check that, so we add a [temporary container](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/#ephemeral-container) to the running pod with `kubectl debug`. It shares the network of the pod, so it sees the same rules:
 
 ```bash
 kubectl debug -n traffic-flow $(kubectl get pod -n traffic-flow -l app=curl -o name) --image=docker.io/istio/proxyv2:1.32.2 --profile=netadmin -c rules -- iptables-save -t nat
@@ -395,16 +390,15 @@ httpbin-548cc694cd-zwbs7   2/2     Running   0          10s
 Make the same call again:
 
 ```bash
-kubectl exec -n traffic-flow deploy/curl -- curl -s -w "connected to %{remote_ip}:%{remote_port}\n" http://httpbin/hostname
+kubectl exec -n traffic-flow deploy/curl -- curl -s http://httpbin/hostname
 ```
 
-For `curl`, nothing should have changed. It still believes that it's connected to the `Service`:
+It should still work, with an answer from one of the new pods:
 
 ```text
 {
   "hostname": "httpbin-548cc694cd-zwbs7"
 }
-connected to 10.96.228.95:80
 ```
 
 ### The rules that catch the call
@@ -428,6 +422,7 @@ This time there should be a lot of them. These are the ones that matter here:
 -A OUTPUT -j ISTIO_OUTPUT
 -A ISTIO_INBOUND -p tcp -j ISTIO_IN_REDIRECT
 -A ISTIO_IN_REDIRECT -p tcp -j REDIRECT --to-ports 15006
+-A ISTIO_OUTPUT -s 127.0.0.6/32 -o lo -j RETURN
 -A ISTIO_OUTPUT -m owner --uid-owner 1337 -j RETURN
 -A ISTIO_OUTPUT -j ISTIO_REDIRECT
 -A ISTIO_REDIRECT -p tcp -j REDIRECT --to-ports 15001
@@ -437,14 +432,28 @@ Each line that starts with `-A` is a rule, and `-j` says where to go next: to an
 
 * **A call out** starts at `OUTPUT`, goes to `ISTIO_OUTPUT`, on to `ISTIO_REDIRECT`, and ends at port **15001**.
 * **A call in** starts at `PREROUTING`, goes to `ISTIO_INBOUND`, on to `ISTIO_IN_REDIRECT`, and ends at port **15006**.
-* **A call from the sidecar itself** matches `--uid-owner 1337`. `RETURN` means: stop here, and change nothing.
+* **A call from the sidecar to another pod** matches `--uid-owner 1337`. `RETURN` means: stop here, and change nothing.
+* **A call from the sidecar to the application in its own pod** matches `-s 127.0.0.6/32 -o lo`: it comes from that address, and stays inside the pod. We need this one when the call arrives at `httpbin`.
 
 > [!NOTE]
 > On our cluster, `istio-cni-node` writes these rules. An Istio without it adds a container called `istio-init` to every pod, which [does the same](https://istio.io/latest/docs/setup/additional-setup/cni/#using-the-init-container-without-the-istio-cni-node-agent) before the application starts.
 
 ### Listener: where the call comes in
 
-The rules sent the call to port 15001. From here on, we ask the sidecar of `curl`, with [`istioctl proxy-config`](https://istio.io/latest/docs/reference/commands/istioctl/#istioctl-proxy-config). First, its listener on that port:
+The rules sent the call to port 15001. In the sidecar, it then goes through **two listeners**. The first one takes every call that goes out, and hands it to the second one, which is for the port that the call was going to:
+
+```mermaid
+flowchart TB
+    call["call to httpbin, port 80"] --> first["listener on port 15001<br/>(asks Linux where the call was going)"]
+    first --> known{"is there a listener for<br/>that address and port?"}
+    known -->|yes| second["listener on port 80"]
+    known -->|no| pass["PassthroughCluster<br/>(sends it on to where it was going)"]
+    second --> http{"is it plain HTTP?"}
+    http -->|yes| route["route 80<br/>(the next step)"]
+    http -->|no| pass
+```
+
+Our call takes the path with "yes" twice. To see both listeners, we ask the sidecar of `curl`, with [`istioctl proxy-config`](https://istio.io/latest/docs/reference/commands/istioctl/#istioctl-proxy-config). First, the one on port 15001:
 
 ```bash
 istioctl proxy-config listeners deploy/curl -n traffic-flow --port 15001
@@ -458,15 +467,20 @@ ADDRESSES PORT  MATCH         DESTINATION
 0.0.0.0   15001 Addr: *:15001 Non-HTTP/Non-TCP
 ```
 
-This listener doesn't handle the call itself. Its full configuration, which you get with `-o json`, has the setting [`useOriginalDst`](https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/listener/v3/listener.proto#envoy-v3-api-field-config-listener-v3-listener-use-original-dst). It makes Envoy ask Linux where the call was going before the rules changed it, and hand the call to the listener for that address. Only when there is none, the first line applies: `PassthroughCluster` sends the call on to where it was going. The second line only stops calls to port 15001 itself.
+These two lines are only for calls that it doesn't hand over:
 
-Ours was going to port 80 of the `Service`, so look at the listener for that port:
+* **`ALL`** is for calls without a second listener, for example straight to a pod on port 8080. `PassthroughCluster` sends them on to where they were going.
+* **`Addr: *:15001`** is for calls made directly to port 15001. Nobody should do that, so they are blocked.
+
+You don't see the handing over itself here. It's a setting of the listener, [`useOriginalDst`](https://www.envoyproxy.io/docs/envoy/latest/api-v3/config/listener/v3/listener.proto#envoy-v3-api-field-config-listener-v3-listener-use-original-dst), which shows up when you add `-o json` to the command.
+
+Our call was going to port 80 of the `Service`, so the second listener is the one for port 80:
 
 ```bash
 istioctl proxy-config listeners deploy/curl -n traffic-flow --port 80
 ```
 
-There should be one, for all addresses (`0.0.0.0`), with two lines:
+There should be one, with two lines. Its address is `0.0.0.0`, which means any address, so only the port matters here:
 
 ```text
 ADDRESSES PORT MATCH                                DESTINATION
@@ -474,7 +488,8 @@ ADDRESSES PORT MATCH                                DESTINATION
 0.0.0.0   80   ALL                                  PassthroughCluster
 ```
 
-The first line is for plain HTTP, and that is what `curl` speaks. Its destination is `Route: 80`, so the next step is the route with the name `80`. The second line is for everything else on this port, which goes on to where it was going.
+* **`Trans: raw_buffer; App: http/1.1,h2c`** is for plain HTTP, which is what `curl` sends. It goes to `Route: 80`, so the next step is the route with the name `80`.
+* **`ALL`** is for everything else on this port, such as calls that are already encrypted. They go on to where they were going.
 
 ### Route: which rule matches
 
@@ -551,7 +566,7 @@ NAME     VHOST NAME                                    DOMAINS                  
 80       httpbin.traffic-flow.svc.cluster.local:80     httpbin.traffic-flow.svc.cluster.local., httpbin + 2 more...     /*         httpbin.traffic-flow
 ```
 
-Envoy tries them from top to bottom, and takes the first one that matches. The last column says which `VirtualService` a rule comes from: the one called `httpbin`, in the namespace `traffic-flow`. This is how you check that a `VirtualService` arrived at the sidecar, and isn't only stored in Kubernetes.
+Envoy tries them from top to bottom, and takes the first one that matches. That is [the order of the rules in our file](https://istio.io/latest/docs/concepts/traffic-management/#routing-rule-precedence), so the order matters: with `other-paths` first, `to-hostname` would never be used, and `/hello` would give a 404 again. The last column says which `VirtualService` a rule comes from: the one called `httpbin`, in the namespace `traffic-flow`. This is how you check that a `VirtualService` arrived at the sidecar, and isn't only stored in Kubernetes.
 
 ### Cluster: which service
 
@@ -601,7 +616,7 @@ NAME            ADDRESSTYPE   PORTS   ENDPOINTS                 AGE
 httpbin-92sm2   IPv4          8080    10.244.2.12,10.244.1.12   4m15s
 ```
 
-Envoy picks one of them for each call. So the call goes **straight to a pod**: the sidecar doesn't use the address of the `Service` anymore.
+Envoy picks one of them for each call, which Kubernetes did before we added the mesh. So the call now leaves the sidecar with the address of **a pod**, and no longer with the one of the `Service`.
 
 ### The other side
 
@@ -630,7 +645,11 @@ Most lines are for ports that Istio doesn't know from a `Service`. The last two 
 * **`Trans: tls`** takes our call, as the sidecar of `curl` encrypted it.
 * **`Trans: raw_buffer`** is for calls that aren't encrypted, for example from a pod without a sidecar.
 
-Both go to the cluster `inbound|8080||`: the application in this pod. The route in between is part of the listener itself, so `istioctl` shows the cluster right away. There is nothing left to choose, so that is where the call ends.
+Encrypted or not, both send the call to the same place: the cluster `inbound|8080||`. That is the application in this pod, on port 8080.
+
+So on this side, we don't have to look at the other steps. The route is the same for every path, and `istioctl` leaves it out here. And there are no endpoints to choose from, as there is only one application in the pod.
+
+On its way to the application, the call passes the network rules once more. It comes from `127.0.0.6` now, so they let it through, and don't send it to the sidecar again. That is where the call ends: `httpbin` gets it, and answers.
 
 ### Find a broken call
 
@@ -792,6 +811,8 @@ Or delete the cluster, with everything in it:
 kind delete cluster --name istio-local
 ```
 
-In this tutorial you learned how network rules hand a call to the sidecar, and how to follow it from there with `istioctl proxy-config`: the listener where it comes in, the route that matches, the cluster it goes to, and the endpoint that answers. When a call fails, the same four commands show you at which step it stops. In [ambient mode](../istio-ambient-hello-world/README.md) there is no sidecar, and the ztunnel that replaces it has a command of its own, [`istioctl ztunnel-config`](https://istio.io/latest/docs/reference/commands/istioctl/#istioctl-ztunnel-config).
+In this tutorial you learned how network rules hand a call to the sidecars on both sides, and how to follow it with `istioctl proxy-config`. In the sidecar of the consumer, that is the listener where the call comes in, the route that matches, the cluster it goes to, and the endpoint that answers. In the sidecar of the provider, the listener already shows that the call goes to the application in the same pod. When a call fails, the same four commands show you at which step it stops.
+
+In ambient mode, there are no sidecars. The network rules hand the call to ztunnel instead, a proxy that all pods on a node share. The [ambient traffic flow example](../istio-ambient-traffic-flow/README.md) follows the same call there, so you can compare both modes.
 
 If you have a question or found a mistake, open an [issue](https://github.com/code-not-found/service-mesh-istio/issues) or start a [discussion](https://github.com/code-not-found/service-mesh-istio/discussions).
