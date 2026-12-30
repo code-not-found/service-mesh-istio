@@ -44,6 +44,7 @@ What happens to a call between two applications in the mesh, and how to look at 
 | Tutorial | What you will learn |
 | --- | --- |
 | [Istio Sidecar Traffic Flow Example](istio-sidecar-traffic-flow/README.md) | See the network rules that send a call to the sidecar, and follow it with `istioctl proxy-config` through listeners, routes, clusters and endpoints |
+| [Istio Ambient Traffic Flow Example](istio-ambient-traffic-flow/README.md) | Follow the same call without sidecars: see the network rules that send it to ztunnel, where ztunnel sends it with `istioctl ztunnel-config`, and what a waypoint adds |
 
 ## Requirements
 
