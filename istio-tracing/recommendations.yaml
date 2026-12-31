@@ -1,0 +1,85 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: recommendations
+data:
+  app.py: |
+    import os
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.request import Request, urlopen
+
+    TRACE_HEADERS = ["traceparent", "tracestate", "x-request-id"]
+    PASS_ON = os.environ["PASS_ON_TRACE_HEADERS"] == "true"
+
+
+    class Recommendations(BaseHTTPRequestHandler):
+        def do_GET(self):
+            # A new request starts without the headers of the one we received
+            request = Request("http://httpbin:8000/delay/1")
+            if PASS_ON:
+                for name in TRACE_HEADERS:
+                    if name in self.headers:
+                        request.add_header(name, self.headers[name])
+            with urlopen(request) as response:
+                response.read()
+
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(f"traceparent: {self.headers.get('traceparent', 'none')}\n".encode())
+
+
+    ThreadingHTTPServer(("", 8080), Recommendations).serve_forever()
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: recommendations
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: recommendations
+  labels:
+    app: recommendations
+spec:
+  ports:
+  - name: http
+    port: 8000
+    targetPort: 8080
+  selector:
+    app: recommendations
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recommendations
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: recommendations
+      version: v1
+  template:
+    metadata:
+      labels:
+        app: recommendations
+        version: v1
+    spec:
+      terminationGracePeriodSeconds: 0
+      serviceAccountName: recommendations
+      containers:
+      - name: recommendations
+        image: docker.io/library/python:3.14-alpine
+        command: ["python", "/app/app.py"]
+        env:
+        - name: PASS_ON_TRACE_HEADERS
+          value: "false"
+        ports:
+        - containerPort: 8080
+        volumeMounts:
+        - name: app
+          mountPath: /app
+      volumes:
+      - name: app
+        configMap:
+          name: recommendations

@@ -37,6 +37,15 @@ Both tutorials use the same two applications, so you can compare the two modes. 
 | [Istio Sidecar Hello World Example](istio-sidecar-hello-world/README.md) | Add two applications to the mesh with a sidecar, follow a call in the logs, and route it with a `VirtualService` |
 | [Istio Ambient Hello World Example](istio-ambient-hello-world/README.md) | Do the same without sidecars: encrypt the calls with ztunnel, add a waypoint, and route a call with an `HTTPRoute` |
 
+### Observability
+
+What the proxies can tell you about the calls between your applications, in both modes.
+
+| Tutorial | What you will learn |
+| --- | --- |
+| [Istio Metrics Prometheus Example](istio-metrics/README.md) | Collect the metrics of the proxies with Prometheus, and see how many calls there are, how many go wrong, and how long they take |
+| [Istio Tracing Jaeger Example](istio-tracing/README.md) | Follow one call through three applications in Jaeger, and repair a trace that breaks because an application doesn't pass on the headers |
+
 ## Requirements
 
 * Windows, macOS or Linux, with at least 8 GB of memory.
