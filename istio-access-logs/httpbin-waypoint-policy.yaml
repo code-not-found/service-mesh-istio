@@ -1,0 +1,14 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: httpbin-waypoint-allow
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: httpbin
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        serviceAccounts: ["shop"]
