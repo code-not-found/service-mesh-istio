@@ -2,15 +2,15 @@
 
 _This tutorial is also on [codenotfound.com](https://codenotfound.com/blog/istio-metrics/)._
 
-This example shows the metrics that [Istio](https://istio.io/) records for the calls between your applications, and collects them with [Prometheus](https://prometheus.io/). We make the same calls in both [modes of Istio](https://istio.io/latest/docs/overview/dataplane-modes/), sidecar and ambient, and through a gateway, and look at which proxy counts them. Then we use the metrics to answer three questions: how many calls are there, how many go wrong, and how long do they take?
+This example shows the metrics that [Istio](https://istio.io/) makes for the calls between your applications, and collects them with [Prometheus](https://prometheus.io/). We make the same calls in both [modes of Istio](https://istio.io/latest/docs/overview/dataplane-modes/), sidecar and ambient, and through a gateway, and look at what the proxies of Istio measure. Last, we show the metrics on a dashboard in [Grafana](https://grafana.com/), which answers three questions: how many calls are there, how many go wrong, and how long do they take?
 
 ## What You Will Build
 
-Two applications on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) and a provider (`httpbin`). We deploy them twice, in a namespace with sidecars and in one in ambient mode, and install Prometheus to collect the metrics of both. We also add a [`Gateway`](https://gateway-api.sigs.k8s.io/reference/api-types/gateway/), the entry point for calls from outside the cluster, and call `httpbin` through it from your own computer.
+Two applications on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) and a provider (`httpbin`). We deploy them twice, in a namespace with sidecars and in one in ambient mode. In another namespace, `istio-system`, we install Prometheus to collect the metrics of both, and Grafana to show them. We also call `httpbin` from outside the cluster, through a [`Gateway`](https://gateway-api.sigs.k8s.io/reference/api-types/gateway/): the entry point for those calls.
 
 ## What You Need
 
-* About 17 minutes to read
+* About 20 minutes to read
 * A favourite text editor or IDE
 * The cluster with Istio from the [local setup example](../istio-local-setup/README.md), running
 
@@ -19,37 +19,51 @@ Two applications on the cluster of the [local setup example](../istio-local-setu
 
 ## How Does Istio Measure Calls?
 
-The calls in the mesh go through the proxies of Istio, and **those proxies count them**. The applications don't have to do anything for it. For HTTP there are [four standard metrics](https://istio.io/latest/docs/reference/config/metrics/): the number of requests, how long they take, and the size of the requests and of the responses. For other traffic, Istio counts connections and bytes.
+The calls in the mesh go through the proxies of Istio, and **those proxies measure them**. The applications don't have to do anything for it. There are four kinds of proxies:
+
+* **Sidecar**: runs next to an application, in the same pod. This is the proxy of sidecar mode.
+* **[ztunnel](https://istio.io/latest/docs/ambient/overview/#ztunnel)**: runs once on every node, and is shared by the pods there. This is the proxy of ambient mode.
+* **[Waypoint](https://istio.io/latest/docs/ambient/overview/#waypoint-proxies)**: runs in a pod of its own, in ambient mode. You only add one where you need it.
+* **Gateway**: runs at the edge of the cluster, for the calls from outside. You can use it with both modes.
+
+The sidecar, the waypoint and the gateway are **the same program**: [Envoy](https://www.envoyproxy.io/), an open source proxy that Istio uses in different places. **ztunnel is not an Envoy**, but a program of its own, made for ambient mode. That matters for the metrics, because Istio has [two sets of them](https://istio.io/latest/docs/reference/config/metrics/#metrics):
+
+* **For HTTP**: the number of requests, how long they take, and the size of the requests and of the responses.
+* **For TCP**: the number of connections that were opened and closed, and the bytes that were sent and received.
+
+The calls in this example are HTTP. Envoy reads HTTP, so it makes the HTTP metrics for them. HTTP runs over a TCP connection, but **Envoy doesn't make the TCP metrics as well**: it only does that for traffic that isn't HTTP, such as the calls to a database. ztunnel doesn't read HTTP. It only sees the TCP connection underneath, so it makes the TCP metrics for the same calls.
 
 A proxy only keeps its own numbers, in memory. It offers them as text on port 15020, and **Prometheus comes by to read them**, every 15 seconds in our setup. Prometheus stores what it read, adds up the proxies, and lets you ask questions about it:
 
 ```mermaid
 flowchart LR
+    p["Prometheus"]
     subgraph sidecar["sidecar mode"]
-        s["sidecar<br/>(one per pod)"]
+        s["sidecar<br/>(Envoy)"]
     end
     subgraph ambient["ambient mode"]
-        z["ztunnel<br/>(one per node)"]
-        w["waypoint<br/>(only where you add one)"]
+        z["ztunnel<br/>(not Envoy)"]
+        w["waypoint<br/>(Envoy)"]
     end
-    g["gateway"]
-    p["Prometheus"]
-    p -->|reads| s
-    p -->|reads| z
-    p -->|reads| w
-    p -->|reads| g
+    subgraph both["both modes"]
+        g["gateway<br/>(Envoy)"]
+    end
+    p -->|reads port 15020| s
+    p -->|reads port 15020| z
+    p -->|reads port 15020| w
+    p -->|reads port 15020| g
 ```
 
-Reading works the same for every proxy. What differs is what each one can count:
+Reading works the same for every proxy. What differs is what each one measures for our HTTP calls:
 
-| Proxy | What it counts | `reporter` |
-| --- | --- | --- |
-| **Sidecar** | HTTP requests. Both sides count the same call: the sidecar of the caller, and the one of the application that is called | `source` and `destination` |
-| **ztunnel** | Connections and bytes. It doesn't read the HTTP inside them, so it has no paths or status codes | `source` and `destination` |
-| **Waypoint** | HTTP requests, once per call | `waypoint` |
-| **Gateway** | HTTP requests | `source` |
+| Proxy | Program | What it measures | `reporter` |
+| --- | --- | --- | --- |
+| **Sidecar** | Envoy | HTTP requests. Both sides measure the same call: the sidecar of the caller, and the one of the application that is called | `source` and `destination` |
+| **ztunnel** | Its own, not Envoy | Connections and bytes, but no requests or status codes. Both sides measure here too | `source` and `destination` |
+| **Waypoint** | Envoy | HTTP requests, once per call | `waypoint` |
+| **Gateway** | Envoy | HTTP requests | `source` |
 
-The `reporter` is a label on every metric, and says which side counted the call. You need it in almost every query: without it, a call between two sidecars counts twice.
+The `reporter` is a label on every metric, and says which side measured the call. You need it in almost every query: without it, a call between two sidecars counts twice.
 
 ## General Project Overview
 
@@ -64,6 +78,7 @@ The example has one file per application, and one per object for the mesh:
 
 ```text
 istio-metrics
+├── images
 ├── curl.yaml
 ├── httpbin-gateway.yaml
 ├── httpbin-http-route.yaml
@@ -72,7 +87,7 @@ istio-metrics
 └── README.md
 ```
 
-The applications are shorter versions of the [httpbin](https://github.com/istio/istio/tree/1.32.2/samples/httpbin) and [curl](https://github.com/istio/istio/tree/1.32.2/samples/curl) samples in the Istio repository. Prometheus comes from the [samples](https://github.com/istio/istio/tree/1.32.2/samples/addons) too.
+The applications are shorter versions of the [httpbin](https://github.com/istio/istio/tree/1.32.2/samples/httpbin) and [curl](https://github.com/istio/istio/tree/1.32.2/samples/curl) samples in the Istio repository. Prometheus and Grafana come from the [samples](https://github.com/istio/istio/tree/1.32.2/samples/addons) too.
 
 We first go through the files, and deploy them in [Run it](#run-it). They don't name a namespace: we choose that when we deploy them.
 
@@ -97,7 +112,7 @@ ztunnel-pp44m             1/1     Running   0          8s
 ztunnel-v47jr             1/1     Running   0          8s
 ```
 
-All pods should be `Running`. The local setup also installed the [Gateway API](https://gateway-api.sigs.k8s.io/), which we need for the gateway and the waypoint. The metrics need no setup: the proxies always count.
+All pods should be `Running`. The local setup also installed the [Gateway API](https://gateway-api.sigs.k8s.io/), which we need for the gateway and the waypoint. The metrics need no setup: the proxies always make them.
 
 ## Define the Provider
 
@@ -246,7 +261,11 @@ It is also a `Gateway`, but of the class `istio-waypoint`: this one handles call
 
 ## How it works
 
-This diagram shows one call from `curl` to `httpbin` in each mode, and who counts it. The ambient one has a waypoint. The answer goes back the same way.
+These diagrams show one call to `httpbin`, and who counts it: in sidecar mode, in ambient mode, and through the gateway. The answer goes back the same way.
+
+### Sidecar mode
+
+Both sidecars count the call:
 
 ```mermaid
 sequenceDiagram
@@ -264,7 +283,9 @@ sequenceDiagram
     M->>P2: read port 15020
 ```
 
-In ambient mode, the call is counted as a request in one place only:
+### Ambient mode
+
+With a waypoint, the call is counted as a request in one place only:
 
 ```mermaid
 sequenceDiagram
@@ -284,6 +305,28 @@ sequenceDiagram
     M->>W: read port 15020
     M->>Z2: read port 15020
 ```
+
+### Through the gateway
+
+The gateway takes the place of `curl` and its sidecar. This is the call to `httpbin` in sidecar mode:
+
+```mermaid
+sequenceDiagram
+    participant C as your computer
+    participant G as gateway
+    participant P2 as sidecar of httpbin
+    participant H as httpbin
+    participant M as Prometheus
+    C->>G: GET /status/200
+    G->>P2: encrypted (mutual TLS)
+    P2->>H: GET /status/200
+    Note over G: 1 request, reporter="source"
+    Note over P2: 1 request, reporter="destination"
+    M->>G: read port 15020
+    M->>P2: read port 15020
+```
+
+In ambient mode, the ztunnel on the node of `httpbin` takes the place of the sidecar, and only counts a connection. By default, the call doesn't go through the waypoint. So only the gateway counts the request.
 
 ## Run it
 
@@ -315,7 +358,7 @@ deployment "prometheus" successfully rolled out
 ```
 
 > [!WARNING]
-> This sample is for trying things out. It has no login, and it keeps its data in the pod: when the pod is replaced, the data is gone.
+> This sample is for trying things out. It has no login, and it keeps its data in the pod: when the pod is replaced, the data is gone. It also installs Prometheus next to the control plane of Istio. In production, give it a namespace of its own, such as `monitoring`.
 
 We never tell Prometheus where the proxies are. Istio puts [annotations](https://istio.io/latest/docs/ops/integrations/prometheus/#option-1-metrics-merging) on the pods of its proxies, with the port to read, and Prometheus looks for those. Wait half a minute, so that it had time to read them, and ask which ztunnels it found. `promtool` is the command line tool of Prometheus, and is already in its pod. `up` is a metric that Prometheus makes itself: 1 when it could read the address, and 0 when it couldn't:
 
@@ -331,15 +374,23 @@ There should be one line for each of our three nodes, with port 15020:
 {app="ztunnel", instance="10.244.1.4:15020"} => 1 @[1798655754.222]
 ```
 
-> [!TIP]
-> Prometheus also has a web page, where you can run the same queries and see them as a graph. `istioctl dashboard prometheus` opens it.
+The number after the `@` is the time of the answer, in seconds since 1 January 1970.
 
-### Sidecar: without the mesh
+> [!TIP]
+> You don't have to read these numbers in a terminal. At the end, we show them on a dashboard, in [See it in Grafana](#see-it-in-grafana).
+
+### Sidecar: count the requests
 
 Create a namespace for the first half of this example:
 
 ```bash
 kubectl create namespace metrics-sidecar
+```
+
+Add it to the mesh, with a label. Every new pod in this namespace then gets a sidecar:
+
+```bash
+kubectl label namespace metrics-sidecar istio-injection=enabled
 ```
 
 Deploy both applications in it. The `-n` option is short for `--namespace`, and says which namespace a command is for:
@@ -361,61 +412,27 @@ deployment.apps/curl condition met
 deployment.apps/httpbin condition met
 ```
 
-Now make 30 calls. `curl` can do that by itself: it makes a call for every combination of the values between the brackets. So this is `/status/200`, `/status/404` and `/status/500`, ten times each. The `-s` option hides the progress meter, and `-o /dev/null` throws the answers away:
-
-```bash
-kubectl exec -n metrics-sidecar deploy/curl -- curl -s -o /dev/null "http://httpbin:8000/status/{200,404,500}?call=[1-10]"
-```
-
-It prints nothing. Wait half a minute, so that Prometheus had time to come by, and ask how many requests `httpbin` got:
-
-```bash
-kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool query instant http://localhost:9090 "sum by (reporter, response_code) (istio_requests_total{destination_service_name='httpbin', destination_service_namespace='metrics-sidecar'})"
-```
-
-The answer should be empty. The calls were made, but no proxy saw them.
-
-### Sidecar: with the mesh
-
-Add the namespace to the mesh, with a label:
-
-```bash
-kubectl label namespace metrics-sidecar istio-injection=enabled
-```
-
-The label only works for new pods, so restart the applications:
-
-```bash
-kubectl rollout restart -n metrics-sidecar deployment
-```
-
-Wait until the new pods run:
-
-```bash
-kubectl rollout status -n metrics-sidecar deployment
-```
-
 Then look at the pods:
 
 ```bash
 kubectl get pod -n metrics-sidecar
 ```
 
-Both should now show `2/2`: the application and its sidecar. If you still see old pods, wait a few seconds and try again:
+Both should show `2/2`: the application and its sidecar:
 
 ```text
-NAME                      READY   STATUS    RESTARTS   AGE
-curl-6bcc9bfc95-22zt9     2/2     Running   0          17s
-httpbin-d6b6876b4-nbkll   2/2     Running   0          17s
+NAME                       READY   STATUS    RESTARTS   AGE
+curl-c54f9f4cf-nqcdg       2/2     Running   0          50s
+httpbin-66858df76d-bgzxf   2/2     Running   0          50s
 ```
 
-Make the same 30 calls again:
+Now make 30 calls. `curl` can do that by itself: it makes a call for every combination of the values between the brackets. So this is `/status/200`, `/status/404` and `/status/500`, ten times each. The `-s` option hides the progress meter, and `-o /dev/null` throws the answers away. The pod has two containers, and `-c curl` picks the one of the application:
 
 ```bash
 kubectl exec -n metrics-sidecar deploy/curl -c curl -- curl -s -o /dev/null "http://httpbin:8000/status/{200,404,500}?call=[1-10]"
 ```
 
-First we look at the numbers in the proxy itself, before Prometheus is involved. The containers in a pod share their network, so from the `curl` container we can read port 15020 of its sidecar. There are hundreds of lines, and `grep` keeps those of one metric:
+It prints nothing. First we look at the numbers in the proxy itself, before Prometheus is involved. The containers in a pod share their network, so from the `curl` container we can read port 15020 of its sidecar. There are hundreds of lines, and `grep` keeps those of one metric:
 
 ```bash
 kubectl exec -n metrics-sidecar deploy/curl -c curl -- sh -c "curl -s http://localhost:15020/stats/prometheus | grep ^istio_requests_total"
@@ -434,13 +451,13 @@ This is a **counter**: a number that only goes up, by one for every request. The
 * **`reporter="source"`** says that this is the side of the caller.
 * The number at the end is the number of requests: 10.
 
-Wait half a minute, and run the query of before again:
+Wait half a minute, so that Prometheus had time to come by, and ask it how many requests `httpbin` got:
 
 ```bash
 kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool query instant http://localhost:9090 "sum by (reporter, response_code) (istio_requests_total{destination_service_name='httpbin', destination_service_namespace='metrics-sidecar'})"
 ```
 
-Now there should be six lines:
+There should be six lines:
 
 ```text
 {reporter="source", response_code="200"} => 10 @[1798655881.019]
@@ -453,56 +470,30 @@ Now there should be six lines:
 
 We made 30 calls, and see 60: both sidecars counted each of them. So **pick one side**. We use `destination`, the side of the application that is called, because it also counts calls from applications without a sidecar.
 
-### Calls, errors and response times
+### Ask Prometheus for another metric
 
-A counter only tells the total since the proxy started. To see what is happening now, you need how fast it goes up, and for that we need calls that keep coming. Open a **second terminal**, and start five calls per second for four minutes. `/unstable` answers with a 500 for some of them, here one in five:
+The other metrics work the same way: the command stays the same, and only the query is different. The names for HTTP are:
+
+| Metric | What it measures |
+| --- | --- |
+| `istio_requests_total` | The number of requests |
+| `istio_request_duration_milliseconds` | How long they take |
+| `istio_request_bytes` | The size of the requests |
+| `istio_response_bytes` | The size of the responses |
+
+The last three can't be a single number, because every request is different. So the proxy keeps more than one, with something behind the name: `_sum` is the total of all requests, and `_count` is how many there were. Divide them to get the average, here of the response time in milliseconds:
 
 ```bash
-kubectl exec -n metrics-sidecar deploy/curl -c curl -- curl -s -o /dev/null --rate 300/m "http://httpbin:8000/unstable?failure_rate=0.2&call=[1-1200]"
+kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool query instant http://localhost:9090 "sum(istio_request_duration_milliseconds_sum{reporter='destination', destination_service_name='httpbin', destination_service_namespace='metrics-sidecar'}) / sum(istio_request_duration_milliseconds_count{reporter='destination', destination_service_name='httpbin', destination_service_namespace='metrics-sidecar'})"
 ```
 
-Leave it running, and go back to the first terminal. Wait two minutes: we look at the last minute of calls, so there has to be one.
-
-**How many calls?** [`rate`](https://prometheus.io/docs/prometheus/latest/querying/functions/#rate) gives the number per second, here over the last minute:
-
-```bash
-kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool query instant http://localhost:9090 "sum(rate(istio_requests_total{reporter='destination', destination_service_name='httpbin', destination_service_namespace='metrics-sidecar'}[1m]))"
-```
-
-It should be close to 5:
+`httpbin` answers fast, so it should be far below a millisecond:
 
 ```text
-{} => 4.977777777777777 @[1798656013.232]
+{} => 0.03492063492063492 @[1798724374.657]
 ```
 
-**How many go wrong?** Divide the calls with a 5xx code by all calls:
-
-```bash
-kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool query instant http://localhost:9090 "sum(rate(istio_requests_total{reporter='destination', response_code=~'5..', destination_service_name='httpbin', destination_service_namespace='metrics-sidecar'}[1m])) / sum(rate(istio_requests_total{reporter='destination', destination_service_name='httpbin', destination_service_namespace='metrics-sidecar'}[1m]))"
-```
-
-It should be around 0.2, or 20%:
-
-```text
-{} => 0.21875000000000003 @[1798656016.412]
-```
-
-**How long do they take?** An average hides the slow calls, so we ask for the 95th percentile: 95 out of 100 calls took this long or less. The answer is in milliseconds:
-
-```bash
-kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool query instant http://localhost:9090 "histogram_quantile(0.95, sum by (le) (rate(istio_request_duration_milliseconds_bucket{reporter='destination', destination_service_name='httpbin', destination_service_namespace='metrics-sidecar'}[1m])))"
-```
-
-These calls are fast:
-
-```text
-{} => 0.475 @[1798656019.579]
-```
-
-This number is an [estimate](https://prometheus.io/docs/practices/histograms/#errors-of-quantile-estimation). The proxy doesn't keep the time of every call. It counts how many were faster than fixed limits, such as 5, 10 or 25 milliseconds, and Prometheus calculates a value between two of them.
-
-> [!NOTE]
-> **Don't use these metrics for billing.** When Prometheus misses a reading, the next one makes up for it, because a counter holds the total. But a proxy keeps its counters in memory: when it restarts, the calls since the last reading are lost. And `rate` gives an estimate, not an exact count. The [Prometheus documentation](https://prometheus.io/docs/introduction/overview/#when-does-it-not-fit) says the same: for 100% accuracy, use another system.
+We don't go through all of them here. At the end, [Grafana](#see-it-in-grafana) runs such queries for us, and shows the answers on one page.
 
 ### Sidecar: through the gateway
 
@@ -524,16 +515,22 @@ It should say that the condition is met:
 gateway.gateway.networking.k8s.io/httpbin-gateway condition met
 ```
 
-In the second terminal, make the gateway available on port 8080 of your computer. This command keeps running:
+Make the gateway available on port 8080 of your computer. This command keeps running, so use a **second terminal**:
 
 ```bash
 kubectl port-forward -n metrics-sidecar service/httpbin-gateway-istio 8080:80
 ```
 
-Then make ten calls from the first terminal. On Windows, type `curl.exe` instead of `curl`, and `NUL` instead of `/dev/null`:
+Then make ten calls from the first terminal, on Linux or macOS with:
 
 ```bash
 curl -s -o /dev/null "http://localhost:8080/status/200?call=[1-10]"
+```
+
+On Windows:
+
+```shell
+curl.exe -s -o NUL "http://localhost:8080/status/200?call=[1-10]"
 ```
 
 Wait half a minute, and ask who called `httpbin`:
@@ -654,7 +651,7 @@ The last line should say that it is rolled out:
 deployment "waypoint" successfully rolled out
 ```
 
-Send the calls to `httpbin` through it, with a label on the `Service`:
+The waypoint runs now, but no calls go through it yet. Send the calls to `httpbin` through the waypoint, with a label on the `Service`:
 
 ```bash
 kubectl label -n metrics-ambient service httpbin istio.io/use-waypoint=waypoint
@@ -680,7 +677,7 @@ Now they are there, and each call is counted once:
 {reporter="waypoint", response_code="500"} => 10 @[1798656220.974]
 ```
 
-The metric is the same as with sidecars, so the queries for calls, errors and response times work here too. Only the reporter is different: `waypoint`.
+The metric is the same as with sidecars, so the same query works here too. Only the reporter is different: `waypoint`.
 
 > [!WARNING]
 > A query or dashboard that only asks for `reporter='destination'` shows no requests for an application in ambient mode. You don't get an error, only an empty graph. Use `reporter=~'destination|waypoint'` to cover both modes.
@@ -711,10 +708,16 @@ Make this one available in the second terminal:
 kubectl port-forward -n metrics-ambient service/httpbin-gateway-istio 8080:80
 ```
 
-Then make ten calls from the first terminal, on Windows again with `curl.exe` and `NUL`:
+Then make ten calls from the first terminal, on Linux or macOS with:
 
 ```bash
 curl -s -o /dev/null "http://localhost:8080/status/200?call=[1-10]"
+```
+
+On Windows:
+
+```shell
+curl.exe -s -o NUL "http://localhost:8080/status/200?call=[1-10]"
 ```
 
 Wait half a minute, and ask who counted them:
@@ -729,32 +732,70 @@ Only the gateway should have:
 {reporter="source", source_workload="httpbin-gateway-istio"} => 10 @[1798656272.705]
 ```
 
-The waypoint is missing, because calls from a gateway [skip it by default](https://istio.io/latest/docs/ambient/usage/waypoint/#ingress-and-waypoints). So `reporter=~'destination|waypoint'` doesn't have these calls. Another label on the `Service` sends them through the waypoint too:
+The waypoint is missing, because calls from a gateway [skip it by default](https://istio.io/latest/docs/ambient/usage/waypoint/#ingress-and-waypoints). For the metrics that is fine, as the gateway already counts these requests. But `reporter=~'destination|waypoint'` doesn't have them: use `reporter='source'` for calls from a gateway.
 
-```bash
-kubectl label -n metrics-ambient service httpbin istio.io/ingress-use-waypoint=true
-```
-
-Make the ten calls again:
-
-```bash
-curl -s -o /dev/null "http://localhost:8080/status/200?call=[1-10]"
-```
-
-Wait half a minute, and run the same query:
-
-```bash
-kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool query instant http://localhost:9090 "sum by (reporter, source_workload) (istio_requests_total{destination_service_name='httpbin', destination_service_namespace='metrics-ambient', source_workload='httpbin-gateway-istio'})"
-```
-
-The waypoint should now have counted the last ten:
-
-```text
-{reporter="source", source_workload="httpbin-gateway-istio"} => 20 @[1798656317.135]
-{reporter="waypoint", source_workload="httpbin-gateway-istio"} => 10 @[1798656317.135]
-```
+> [!NOTE]
+> Does the waypoint also have rules to enforce, such as who may call which path? Then calls from outside skip those rules too. Set the label `istio.io/ingress-use-waypoint=true` on the `Service` to send them through the waypoint. Both proxies then count each request, so pick one `reporter` here too.
 
 Stop the `port-forward` with Ctrl+C.
+
+### See it in Grafana
+
+So far we read the numbers in a terminal. [Grafana](https://grafana.com/) shows them on a page, and keeps them up to date. Istio has a [sample](https://istio.io/latest/docs/ops/integrations/grafana/) that installs it with ready-made dashboards, which get their numbers from our Prometheus:
+
+```bash
+kubectl apply -f https://raw.githubusercontent.com/istio/istio/1.32.2/samples/addons/grafana.yaml
+```
+
+Wait until it runs:
+
+```bash
+kubectl rollout status -n istio-system deployment/grafana
+```
+
+The last line should say that it is rolled out:
+
+```text
+deployment "grafana" successfully rolled out
+```
+
+> [!WARNING]
+> This sample is for trying things out too. It has no login: everyone who can open it is an administrator.
+
+A dashboard needs calls that keep coming. In the second terminal, make five calls per second in the sidecar namespace, for four minutes. `/unstable` answers with a 500 for some of them, here one in five:
+
+```bash
+kubectl exec -n metrics-sidecar deploy/curl -c curl -- curl -s -o /dev/null --rate 300/m "http://httpbin:8000/unstable?failure_rate=0.2&call=[1-1200]"
+```
+
+Open a **third terminal**, and do the same in the ambient one:
+
+```bash
+kubectl exec -n metrics-ambient deploy/curl -- curl -s -o /dev/null --rate 300/m "http://httpbin:8000/unstable?failure_rate=0.2&call=[1-1200]"
+```
+
+Then open Grafana from the first terminal. This command keeps running:
+
+```bash
+istioctl dashboard grafana
+```
+
+It opens your browser on `http://localhost:3000`. Choose **Dashboards** in the menu, then the folder **istio**, and then **Istio Mesh Dashboard**. Set the time at the top right to **Last 5 minutes**, and wait two minutes:
+
+![The mesh dashboard in Grafana, with httpbin in ambient mode and in sidecar mode](images/mesh-dashboard.png)
+
+The four boxes at the top are for the whole mesh. `Traffic Volume` is close to 10 per second, as it adds up the 5 in sidecar mode and the 5 in ambient mode. The table has a row for `httpbin` in each mode, and answers our three questions:
+
+* **How many calls?** `Requests` is close to the 5 per second that we make in each namespace.
+* **How many go wrong?** `Success Rate` is the other way around: it goes up and down around 80%, so about 20% go wrong.
+* **How long do they take?** `P50 Latency` is the time that half of the calls stay under. `P90` and `P99` are the same for 90 and 99 out of 100 calls.
+
+No call is counted twice, because this dashboard only uses the numbers of one proxy for each of these calls. In sidecar mode that is the sidecar of `curl` (reporter `source`), and in ambient mode the waypoint (reporter `waypoint`).
+
+> [!NOTE]
+> The **Istio Service Dashboard** shows more about one application, but it isn't ready for ambient mode. Its **Reporter** list, at the top of the page, only has `source` and `destination`, not `waypoint`. So the requests from `curl` to `httpbin` in ambient mode are missing.
+
+Stop Grafana with Ctrl+C. The calls stop by themselves.
 
 ### Clean up
 
@@ -770,6 +811,12 @@ Then the second one:
 kubectl delete namespace metrics-ambient
 ```
 
+Then Grafana:
+
+```bash
+kubectl delete -f https://raw.githubusercontent.com/istio/istio/1.32.2/samples/addons/grafana.yaml
+```
+
 And Prometheus:
 
 ```bash
@@ -782,6 +829,6 @@ Or delete the cluster, with everything in it:
 kind delete cluster --name istio-local
 ```
 
-In this tutorial you learned how the proxies of Istio count the calls between your applications, and how Prometheus collects those numbers. With sidecars, both sides count each request. In ambient mode, ztunnel only counts connections, and you need a waypoint to count requests. With the same few queries, you can see in both modes how many calls there are, how many go wrong, and how long they take.
+In this tutorial you learned how the proxies of Istio measure the calls between your applications, and how Prometheus collects those numbers. With sidecars, both sides count each request. In ambient mode, ztunnel only counts connections, and you need a waypoint to count requests. A dashboard in Grafana shows for both modes how many calls there are, how many go wrong, and how long they take.
 
 If you have a question or found a mistake, open an [issue](https://github.com/code-not-found/service-mesh-istio/issues) or start a [discussion](https://github.com/code-not-found/service-mesh-istio/discussions).

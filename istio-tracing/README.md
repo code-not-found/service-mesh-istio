@@ -10,7 +10,7 @@ Three applications in a row, on the cluster of the [local setup example](../isti
 
 ## What You Need
 
-* About 17 minutes to read
+* About 18 minutes to read
 * A favourite text editor or IDE
 * The cluster with Istio from the [local setup example](../istio-local-setup/README.md), running
 
@@ -19,11 +19,19 @@ Three applications in a row, on the cluster of the [local setup example](../isti
 
 ## How Does Istio Trace Calls?
 
-A **trace** is the story of one call: every step it took, and how long each step lasted. One step is a **span**. The calls in the mesh go through the proxies of Istio, and [those proxies make the spans](https://istio.io/latest/docs/tasks/observability/distributed-tracing/overview/) and send them to a tool that stores and shows them, in our case Jaeger:
+A **trace** is the story of one call: every step it took, and how long each step lasted. One step is a **span**. The calls in the mesh go through the proxies of Istio, and [those proxies make the spans](https://istio.io/latest/docs/tasks/observability/distributed-tracing/overview/). There are three kinds of proxies in this example:
+
+* **Sidecar**: runs next to an application, in the same pod. This is the proxy of sidecar mode.
+* **[ztunnel](https://istio.io/latest/docs/ambient/overview/#ztunnel)**: runs once on every node, and is shared by the pods there. This is the proxy of ambient mode.
+* **[Waypoint](https://istio.io/latest/docs/ambient/overview/#waypoint-proxies)**: runs in a pod of its own, in ambient mode. You only add one where you need it.
+
+The sidecar and the waypoint are **the same program**: [Envoy](https://www.envoyproxy.io/), an open source proxy that Istio uses in different places. **ztunnel is not an Envoy**, but a program of its own, made for ambient mode. That matters for tracing. Envoy reads HTTP, so it can make a span for every call. ztunnel doesn't, and makes no spans. So **in ambient mode, you need a waypoint** to see a trace.
+
+The proxies send their spans to a tool that stores and shows them, in our case Jaeger. In sidecar mode, that looks like this:
 
 ```mermaid
 flowchart LR
-    c["curl"] -->|calls| r["recommendations"] -->|calls| h["httpbin"]
+    c["curl<br/>+ sidecar (Envoy)"] -->|calls| r["recommendations<br/>+ sidecar (Envoy)"] -->|calls| h["httpbin<br/>+ sidecar (Envoy)"]
     c -.->|spans| j["Jaeger"]
     r -.->|spans| j
     h -.->|spans| j
@@ -337,6 +345,8 @@ It is a `Gateway` of the class `istio-waypoint`, for calls inside the mesh. **`H
 
 ## How it works
 
+### Sidecar mode
+
 This diagram shows one call in sidecar mode, when `recommendations` passes on the headers. The trace ID, here `1764…`, stays the same all the way. The answers go back the same way.
 
 ```mermaid
@@ -361,6 +371,8 @@ sequenceDiagram
 ```
 
 Every sidecar sends its spans to Jaeger in the background. When `recommendations` doesn't copy the headers, its sidecar gets a request without a trace ID, and starts a new trace.
+
+### Ambient mode
 
 In ambient mode, the waypoint is the only one that makes spans, one for each call that it passes on:
 
@@ -724,7 +736,7 @@ Waiting for deployment "waypoint" rollout to finish: 0 of 1 updated replicas are
 deployment "waypoint" successfully rolled out
 ```
 
-Send the calls to all services in the namespace through it, with a label:
+Send the calls to all services in the namespace through the waypoint, with a label:
 
 ```bash
 kubectl label namespace tracing-ambient istio.io/use-waypoint=waypoint

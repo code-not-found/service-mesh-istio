@@ -43,7 +43,7 @@ What the proxies can tell you about the calls between your applications, in both
 
 | Tutorial | What you will learn |
 | --- | --- |
-| [Istio Metrics Prometheus Example](istio-metrics/README.md) | Collect the metrics of the proxies with Prometheus, and see how many calls there are, how many go wrong, and how long they take |
+| [Istio Metrics Prometheus Example](istio-metrics/README.md) | Collect the metrics of the proxies with Prometheus, show them in Grafana, and see how many calls there are, how many go wrong, and how long they take |
 | [Istio Tracing Jaeger Example](istio-tracing/README.md) | Follow one call through three applications in Jaeger, and repair a trace that breaks because an application doesn't pass on the headers |
 | [Istio Access Logs Example](istio-access-logs/README.md) | Find out which policy refused a call and got `RBAC: access denied`, in the log of a sidecar, ztunnel and a waypoint |
 

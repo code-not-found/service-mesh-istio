@@ -10,7 +10,7 @@ Two applications on the cluster of the [local setup example](../istio-local-setu
 
 ## What You Need
 
-* About 18 minutes to read
+* About 19 minutes to read
 * A favourite text editor or IDE
 * The cluster with Istio from the [local setup example](../istio-local-setup/README.md), running
 
@@ -19,17 +19,23 @@ Two applications on the cluster of the [local setup example](../istio-local-setu
 
 ## Who Writes the Access Log?
 
-The calls in the mesh go through the proxies of Istio, and **a proxy can write a line in its log for every call**: who was called, what the answer was, and how long it took. That is the [access log](https://istio.io/latest/docs/tasks/observability/logs/access-log/). The applications don't have to do anything for it.
+The calls in the mesh go through the proxies of Istio, and **a proxy can write a line in its log for every call**: who was called, what the answer was, and how long it took. That is the [access log](https://istio.io/latest/docs/tasks/observability/logs/access-log/). The applications don't have to do anything for it. There are three kinds of proxies in this example:
+
+* **Sidecar**: runs next to an application, in the same pod. This is the proxy of sidecar mode.
+* **[ztunnel](https://istio.io/latest/docs/ambient/overview/#ztunnel)**: runs once on every node, and is shared by the pods there. This is the proxy of ambient mode.
+* **[Waypoint](https://istio.io/latest/docs/ambient/overview/#waypoint-proxies)**: runs in a pod of its own, in ambient mode. You only add one where you need it.
+
+The sidecar and the waypoint are **the same program**: [Envoy](https://www.envoyproxy.io/), an open source proxy that Istio uses in different places. **ztunnel is not an Envoy**, but a program of its own, made for ambient mode. That matters for the log. Envoy reads HTTP, so it writes a line for every request. ztunnel doesn't, so it writes a line for every connection, in a format of its own.
 
 The proxies are also the ones that refuse calls. So when a policy blocks a call, the application never sees it, and has nothing in its own log. **The reason is only in the log of the proxy that refused the call**, and which one that is depends on the mode:
 
-| Proxy | One line for every | Refuses a call with |
-| --- | --- | --- |
-| **Sidecar** of the application that is called | HTTP request | `403`, and the text `RBAC: access denied` |
-| **ztunnel**, in ambient mode | Connection | A closed connection: it doesn't read HTTP, so it can't send a `403` |
-| **Waypoint**, in ambient mode | HTTP request | `403`, and the text `RBAC: access denied` |
+| Proxy | Program | One line for every | Refuses a call with |
+| --- | --- | --- | --- |
+| **Sidecar** of the application that is called | Envoy | HTTP request | `403`, and the text `RBAC: access denied` |
+| **ztunnel**, in ambient mode | Its own, not Envoy | Connection | A closed connection: it doesn't read HTTP, so it can't send a `403` |
+| **Waypoint**, in ambient mode | Envoy | HTTP request | `403`, and the text `RBAC: access denied` |
 
-RBAC stands for role-based access control. It is the name of the [part of the proxy](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/rbac_filter) that checks the policies.
+RBAC stands for role-based access control. It is the name of the [part of Envoy](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/rbac_filter) that checks the policies.
 
 ## General Project Overview
 
@@ -281,6 +287,8 @@ The rule is the same as in the first policy, but **`targetRefs`** comes in the p
 
 ## How it works
 
+### Sidecar mode
+
 This diagram shows the refused call in sidecar mode. Both sidecars write a line, but only the second one knows the reason:
 
 ```mermaid
@@ -298,6 +306,8 @@ sequenceDiagram
     Note over P1: logs<br/>via_upstream
     Note over H: never gets the call
 ```
+
+### Ambient mode
 
 In ambient mode with a waypoint, the waypoint stands in the place of both sidecars, and refuses the call:
 
@@ -766,7 +776,7 @@ The last line should say that it is rolled out:
 deployment "waypoint" successfully rolled out
 ```
 
-Send the calls to `httpbin` through it, with a label on the `Service`:
+Send the calls to `httpbin` through the waypoint, with a label on the `Service`:
 
 ```bash
 kubectl label -n logs-ambient service httpbin istio.io/use-waypoint=waypoint
