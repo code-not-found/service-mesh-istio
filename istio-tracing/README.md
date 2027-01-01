@@ -439,6 +439,9 @@ Now tell Istio about it. This is the same command as in the local setup, but wit
 istioctl install -f istio-tracing.yaml -y
 ```
 
+> [!WARNING]
+> This command sets the whole configuration of Istio: everything that isn't in our file goes back to its default. Did you change that configuration before, for example in another tutorial? Then add those changes to `istio-tracing.yaml` first, or they are gone. The `istioctl install` in [Clean up](#clean-up) also removes them, because it goes back to the local setup.
+
 It only changes the configuration of Istio, so its pods don't restart. Look at the result:
 
 ```bash
