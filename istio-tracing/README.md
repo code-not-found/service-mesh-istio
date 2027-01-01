@@ -2,15 +2,15 @@
 
 _This tutorial is also on [codenotfound.com](https://codenotfound.com/blog/istio-tracing/)._
 
-This example follows one call through several applications with [Istio](https://istio.io/), and shows it in [Jaeger](https://www.jaegertracing.io/). We first see the trace break in two, because an application doesn't pass on the headers that hold it together, and then repair it. We do this in both [modes of Istio](https://istio.io/latest/docs/overview/dataplane-modes/), sidecar and ambient, and look at how many calls to trace.
+This example follows one call through several applications with [Istio](https://istio.io/), and shows it in [Jaeger](https://www.jaegertracing.io/), an open source tool that collects the steps of a call, stores them, and shows on a web page how long each one took. We first see the trace break in two, because an application doesn't pass on the headers that hold it together, and then repair it. We do this in both [modes of Istio](https://istio.io/latest/docs/overview/dataplane-modes/), sidecar and ambient, and look at how many calls to trace.
 
 ## What You Will Build
 
-Three applications in a row, on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) calls `recommendations`, and that one calls a provider (`httpbin`), which is slow. We install Jaeger, tell Istio to send its traces there, and find out where the time goes. `recommendations` is a small application of our own, with a switch that makes it pass on the trace headers or not.
+Three applications in a row, on the cluster of the [local setup example](../istio-local-setup/README.md): a consumer (`curl`) calls `forwarder`, and that one calls a provider (`httpbin`). Both `forwarder` and `httpbin` take a second to do their work. We install Jaeger, tell Istio to send its traces there, and find out where the time goes. `forwarder` is a small application of our own, with a switch that makes it pass on the trace headers or not.
 
 ## What You Need
 
-* About 18 minutes to read
+* About 21 minutes to read
 * A favourite text editor or IDE
 * The cluster with Istio from the [local setup example](../istio-local-setup/README.md), running
 
@@ -27,19 +27,18 @@ A **trace** is the story of one call: every step it took, and how long each step
 
 The sidecar and the waypoint are **the same program**: [Envoy](https://www.envoyproxy.io/), an open source proxy that Istio uses in different places. **ztunnel is not an Envoy**, but a program of its own, made for ambient mode. That matters for tracing. Envoy reads HTTP, so it can make a span for every call. ztunnel doesn't, and makes no spans. So **in ambient mode, you need a waypoint** to see a trace.
 
-The proxies send their spans to a tool that stores and shows them, in our case Jaeger. In sidecar mode, that looks like this:
+The proxies send their spans to a tool that stores and shows them, in our case Jaeger. The idea is the same in both modes. Only the proxies between two applications differ:
 
 ```mermaid
 flowchart LR
-    c["curl<br/>+ sidecar (Envoy)"] -->|calls| r["recommendations<br/>+ sidecar (Envoy)"] -->|calls| h["httpbin<br/>+ sidecar (Envoy)"]
-    c -.->|spans| j["Jaeger"]
-    r -.->|spans| j
-    h -.->|spans| j
+    a["application A"] -->|calls| p1["proxy"] --> b["application B"] -->|calls| p2["proxy"] --> c["application C"]
+    p1 -.->|spans| j["Jaeger"]
+    p2 -.->|spans| j
 ```
 
 Jaeger gets the spans one by one, from different proxies. To know which ones belong together, it needs an ID that is the same in all of them. The first proxy makes that ID, and sends it along with the call in a header, [`traceparent`](https://www.w3.org/TR/trace-context/#traceparent-header).
 
-This is where Istio needs your help. A proxy sees a call come in to `recommendations`, and another call go out, but it can't know that the second one was made because of the first. Only the application knows that. So **every application has to copy the trace headers from the call it receives to the calls it makes**. The [Istio documentation](https://istio.io/latest/docs/tasks/observability/distributed-tracing/overview/) asks for these three:
+This is where Istio needs your help. The proxies see a call go in to application B, and another call come out, but they can't know that the second one was made because of the first. Only the application knows that. So **every application has to copy the trace headers from the call it receives to the calls it makes**. The [Istio documentation](https://istio.io/latest/docs/tasks/observability/distributed-tracing/overview/) asks for these three:
 
 | Header | What it does |
 | --- | --- |
@@ -62,9 +61,9 @@ The example has one file per application, and one per object for the mesh:
 istio-tracing
 ├── images
 ├── curl.yaml
+├── forwarder.yaml
 ├── httpbin.yaml
 ├── istio-tracing.yaml
-├── recommendations.yaml
 ├── telemetry.yaml
 ├── waypoint.yaml
 └── README.md
@@ -151,16 +150,17 @@ This is plain Kubernetes: nothing in the file mentions Istio. The `Service` rece
 
 ## Define the Application in the Middle
 
-`recommendations` is the application that receives a call and makes another one. It is a small web server in Python, without any library. The code is in a [`ConfigMap`](https://kubernetes.io/docs/concepts/configuration/configmap/), so we don't have to build an image:
+`forwarder` is the application that receives a call and makes another one. It is a small web server in Python, without any library. The code is in a [`ConfigMap`](https://kubernetes.io/docs/concepts/configuration/configmap/), so we don't have to build an image:
 
 ```yaml
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: recommendations
+  name: forwarder
 data:
   app.py: |
     import os
+    import time
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from urllib.request import Request, urlopen
 
@@ -168,8 +168,11 @@ data:
     PASS_ON = os.environ["PASS_ON_TRACE_HEADERS"] == "true"
 
 
-    class Recommendations(BaseHTTPRequestHandler):
+    class Forwarder(BaseHTTPRequestHandler):
         def do_GET(self):
+            # Our own work, which takes a second
+            time.sleep(1)
+
             # A new request starts without the headers of the one we received
             request = Request("http://httpbin:8000/delay/1")
             if PASS_ON:
@@ -184,47 +187,47 @@ data:
             self.wfile.write(f"traceparent: {self.headers.get('traceparent', 'none')}\n".encode())
 
 
-    ThreadingHTTPServer(("", 8080), Recommendations).serve_forever()
+    ThreadingHTTPServer(("", 8080), Forwarder).serve_forever()
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: recommendations
+  name: forwarder
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: recommendations
+  name: forwarder
   labels:
-    app: recommendations
+    app: forwarder
 spec:
   ports:
   - name: http
     port: 8000
     targetPort: 8080
   selector:
-    app: recommendations
+    app: forwarder
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: recommendations
+  name: forwarder
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: recommendations
+      app: forwarder
       version: v1
   template:
     metadata:
       labels:
-        app: recommendations
+        app: forwarder
         version: v1
     spec:
       terminationGracePeriodSeconds: 0
-      serviceAccountName: recommendations
+      serviceAccountName: forwarder
       containers:
-      - name: recommendations
+      - name: forwarder
         image: docker.io/library/python:3.14-alpine
         command: ["python", "/app/app.py"]
         env:
@@ -238,14 +241,15 @@ spec:
       volumes:
       - name: app
         configMap:
-          name: recommendations
+          name: forwarder
 ```
 
+* **`time.sleep(1)`** stands for the work of the application itself. It makes the steps of the call easy to tell apart in Jaeger.
 * **`request = Request(…)`** makes a new request to `httpbin`. It starts empty: nothing from the call that came in goes into it by itself.
 * **`TRACE_HEADERS`** has the three headers of the table above. The loop copies them to the new request, but only when `PASS_ON_TRACE_HEADERS` is `true`. We start with `false`, to see what happens without.
 * **The answer** is the `traceparent` that the application received, so that we can follow the call in Jaeger.
 
-In a real application, you often don't write this loop yourself. Tracing libraries such as [OpenTelemetry](https://opentelemetry.io/docs/concepts/context-propagation/) can copy the headers for you. Check that `x-request-id` is one of them: we show why in [How many calls to trace](#sidecar-how-many-calls-to-trace).
+In a real application, you often don't write this loop yourself. Tracing libraries such as [OpenTelemetry](https://opentelemetry.io/docs/concepts/context-propagation/) can copy the headers for you. Check that `x-request-id` is one of them: we show why in [Why x-request-id matters](#sidecar-why-x-request-id-matters).
 
 ## Define the Consumer
 
@@ -283,7 +287,7 @@ spec:
 
 ## Define Where the Traces Go
 
-Istio has to know where Jaeger is. That is part of the configuration of Istio itself, so this file isn't for `kubectl` but for `istioctl install`:
+The traces go to Jaeger, which we [install later on](#install-jaeger), next to Istio in the namespace `istio-system`. Istio has to know where to find it. That is part of the configuration of Istio itself, so this file isn't for `kubectl` but for `istioctl install`:
 
 ```yaml
 apiVersion: install.istio.io/v1alpha1
@@ -299,9 +303,10 @@ spec:
         port: 4317
 ```
 
-* **`profile`** and **`accessLogFile`** are the options of the local setup. We repeat them, because an option that isn't in the file goes back to its default.
+* **`profile`** and **`accessLogFile`** are the options of the local setup. We repeat them, because an option that isn't in the file goes back to its default. Don't let the name `ambient` confuse you: this profile installs what both modes need, sidecar mode too.
 * **`extensionProviders`** is a list of tools that Istio can send data to. Ours gets the name `jaeger`.
-* **`opentelemetry`** is the format of the spans, not the tool. Jaeger understands the [OpenTelemetry protocol](https://opentelemetry.io/docs/specs/otlp/) on port 4317, and so do most other tracing tools.
+* **`opentelemetry`** is the format of the spans, not the tool. Jaeger understands the [OpenTelemetry protocol](https://opentelemetry.io/docs/specs/otlp/), and so do most other tracing tools.
+* **`service`** and **`port`** are the address of Jaeger in the cluster. `jaeger-collector` is the `Service` that receives the spans, and it comes with the installation of Jaeger.
 
 This only makes Jaeger known. No proxy sends anything yet.
 
@@ -322,7 +327,7 @@ spec:
 ```
 
 * **`providers`** refers to the name in the previous file.
-* **`randomSamplingPercentage: 100`** traces every call. Without this line, Istio traces [1% of them](https://istio.io/latest/docs/tasks/observability/distributed-tracing/telemetry-api/#customizing-trace-sampling), and you would make a call and find nothing in Jaeger.
+* **`randomSamplingPercentage: 100`** traces every call. We lower it in [How many calls to trace](#sidecar-how-many-calls-to-trace). Without this line, Istio traces [1% of them](https://istio.io/latest/docs/tasks/observability/distributed-tracing/telemetry-api/#customizing-trace-sampling), and you would make a call and find nothing in Jaeger.
 
 > [!NOTE]
 > Istio uses only one `Telemetry` for a whole namespace: the oldest. A second one has no effect, and `kubectl` doesn't warn you. So if your namespace already has one, for the access log for example, add the `tracing` part to that one.
@@ -350,48 +355,49 @@ It is a `Gateway` of the class `istio-waypoint`, for calls inside the mesh. **`H
 
 ### Sidecar mode
 
-This diagram shows one call in sidecar mode, when `recommendations` passes on the headers. The trace ID, here `1764…`, stays the same all the way. The answers go back the same way.
+This diagram shows one call in sidecar mode, when `forwarder` passes on the headers. The trace ID, here `c9db…`, stays the same all the way. The answers go back the same way.
 
 ```mermaid
 sequenceDiagram
     participant C as curl
     participant P1 as sidecar of curl
-    participant P2 as sidecar of<br/>recommendations
-    participant R as recommendations
+    participant P2 as sidecar of<br/>forwarder
+    participant F as forwarder
     participant P3 as sidecar of httpbin
     participant H as httpbin
     C->>P1: GET /
-    Note over P1: starts trace 1764…<br/>span 1
-    P1->>P2: traceparent: 1764…
+    Note over P1: starts trace c9db…<br/>span 1
+    P1->>P2: traceparent: c9db…
     Note over P2: span 2
-    P2->>R: traceparent: 1764…
-    Note over R: copies the headers<br/>to a new request
-    R->>P2: GET /delay/1<br/>traceparent: 1764…
+    P2->>F: traceparent: c9db…
+    Note over F: waits a second, and copies<br/>the headers to a new request
+    F->>P2: GET /delay/1<br/>traceparent: c9db…
     Note over P2: span 3
-    P2->>P3: traceparent: 1764…
+    P2->>P3: traceparent: c9db…
     Note over P3: span 4
     P3->>H: GET /delay/1
 ```
 
-Every sidecar sends its spans to Jaeger in the background. When `recommendations` doesn't copy the headers, its sidecar gets a request without a trace ID, and starts a new trace.
+Every sidecar sends its spans to Jaeger in the background. When `forwarder` doesn't copy the headers, its sidecar gets a request without a trace ID, and starts a new trace.
 
 ### Ambient mode
 
-In ambient mode, the waypoint is the only one that makes spans, one for each call that it passes on:
+The applications and the calls are the same in ambient mode, but the waypoint is the only one that makes spans, one for each call that it passes on. Both calls go through **the same waypoint**, as there is one for the whole namespace. The diagram shows it twice, to keep the order of the steps clear:
 
 ```mermaid
 sequenceDiagram
     participant C as curl
-    participant W as waypoint
-    participant R as recommendations
+    participant W1 as waypoint
+    participant F as forwarder
+    participant W2 as waypoint<br/>(the same one)
     participant H as httpbin
-    C->>W: GET /
-    Note over W: starts a trace<br/>span 1
-    W->>R: traceparent
-    Note over R: copies the headers<br/>to a new request
-    R->>W: GET /delay/1<br/>traceparent
-    Note over W: span 2
-    W->>H: GET /delay/1
+    C->>W1: GET /
+    Note over W1: starts trace a2d7…<br/>span 1
+    W1->>F: traceparent: a2d7…
+    Note over F: waits a second, and copies<br/>the headers to a new request
+    F->>W2: GET /delay/1<br/>traceparent: a2d7…
+    Note over W2: span 2
+    W2->>H: GET /delay/1
 ```
 
 The calls also go through ztunnel, on their way to the waypoint and from there to the application. We left it out, because it doesn't read HTTP and makes no spans.
@@ -421,7 +427,6 @@ kubectl rollout status -n istio-system deployment/jaeger
 The last line should say that it is rolled out:
 
 ```text
-Waiting for deployment "jaeger" rollout to finish: 0 of 1 updated replicas are available...
 deployment "jaeger" successfully rolled out
 ```
 
@@ -450,7 +455,7 @@ extensionProviders:
     service: jaeger-collector.istio-system.svc.cluster.local
 ```
 
-### Sidecar: without the mesh
+### Sidecar: deploy the applications
 
 Create a namespace for the first part of this example:
 
@@ -458,10 +463,16 @@ Create a namespace for the first part of this example:
 kubectl create namespace tracing-sidecar
 ```
 
+Add it to the mesh in sidecar mode, with a label. Every pod that starts in this namespace from now on gets a sidecar:
+
+```bash
+kubectl label namespace tracing-sidecar istio-injection=enabled
+```
+
 Deploy the three applications in it:
 
 ```bash
-kubectl apply -n tracing-sidecar -f httpbin.yaml -f recommendations.yaml -f curl.yaml
+kubectl apply -n tracing-sidecar -f httpbin.yaml -f forwarder.yaml -f curl.yaml
 ```
 
 Wait until all of them run:
@@ -474,40 +485,8 @@ It should print a line for each of them:
 
 ```text
 deployment.apps/curl condition met
+deployment.apps/forwarder condition met
 deployment.apps/httpbin condition met
-deployment.apps/recommendations condition met
-```
-
-Call `recommendations`. The `-s` option hides the progress meter:
-
-```bash
-kubectl exec -n tracing-sidecar deploy/curl -- curl -s http://recommendations:8000/
-```
-
-After a second, it answers that it got no `traceparent`. Nobody added one:
-
-```text
-traceparent: none
-```
-
-### Sidecar: with the mesh
-
-Add the namespace to the mesh, with a label:
-
-```bash
-kubectl label namespace tracing-sidecar istio-injection=enabled
-```
-
-The label only works for new pods, so restart the applications:
-
-```bash
-kubectl rollout restart -n tracing-sidecar deployment
-```
-
-Wait until the new pods run:
-
-```bash
-kubectl rollout status -n tracing-sidecar deployment
 ```
 
 Then look at the pods:
@@ -516,22 +495,22 @@ Then look at the pods:
 kubectl get pod -n tracing-sidecar
 ```
 
-All three should now show `2/2`: the application and its sidecar. If you still see old pods, wait a few seconds and try again:
+All three should show `2/2`: the application and its sidecar:
 
 ```text
-NAME                               READY   STATUS    RESTARTS   AGE
-curl-67d4945db7-7wxvf              2/2     Running   0          27s
-httpbin-6bc9c4f584-wkh4r           2/2     Running   0          27s
-recommendations-7b9f8fbf99-xbpjj   2/2     Running   0          27s
+NAME                         READY   STATUS    RESTARTS   AGE
+curl-c54f9f4cf-qhhrd         2/2     Running   0          13s
+forwarder-5956df58ff-76vr9   2/2     Running   0          13s
+httpbin-66858df76d-9wmtz     2/2     Running   0          13s
 ```
 
-Make the call again. The pod now has two containers, and `-c curl` picks ours:
+Call `forwarder`. The pod of `curl` has two containers, and `-c curl` picks ours. The `-s` option hides the progress meter:
 
 ```bash
-kubectl exec -n tracing-sidecar deploy/curl -c curl -- curl -s http://recommendations:8000/
+kubectl exec -n tracing-sidecar deploy/curl -c curl -- curl -s http://forwarder:8000/
 ```
 
-Still nothing:
+After two seconds, one for `forwarder` and one for `httpbin`, it answers that it got no `traceparent`:
 
 ```text
 traceparent: none
@@ -552,13 +531,13 @@ kubectl apply -n tracing-sidecar -f telemetry.yaml
 Then make the call again:
 
 ```bash
-kubectl exec -n tracing-sidecar deploy/curl -c curl -- curl -s http://recommendations:8000/
+kubectl exec -n tracing-sidecar deploy/curl -c curl -- curl -s http://forwarder:8000/
 ```
 
-Now there is a `traceparent`. The sidecar of `curl` started the trace, and the one of `recommendations` added its own span:
+Now there is a `traceparent`. The sidecar of `curl` started the trace, and the one of `forwarder` added its own span:
 
 ```text
-traceparent: 00-7af5fffd79c3dcbe96b6ee6a430d462d-3c53e0604dfa59d4-01
+traceparent: 00-61f9d964b5b852575bee51a3bd9390ff-92246796e435328c-01
 ```
 
 It has [four parts](https://www.w3.org/TR/trace-context/#traceparent-header-field-values), with a `-` between them: the version (`00`), the ID of the trace, the ID of the last span, and `01`. That last one says that this call is traced. It is `00` when it isn't.
@@ -566,97 +545,140 @@ It has [four parts](https://www.w3.org/TR/trace-context/#traceparent-header-fiel
 Open Jaeger to see the trace. This command makes it available on your computer. It keeps running, so use a **second terminal**:
 
 ```bash
-istioctl dashboard jaeger
+istioctl dashboard jaeger --browser=false
 ```
 
-It opens your browser on `http://localhost:16686`, and that page can't be found (a 404). The sample of Istio has Jaeger at another address, so go to `http://localhost:16686/jaeger/search`.
+It prints `http://localhost:16686`, but **don't use that address**: Jaeger isn't there, and you get a 404. Open this one in your browser:
 
-Choose `recommendations.tracing-sidecar` under **Service**, and click **Find Traces**. If it isn't in the list yet, wait a few seconds and reload the page: the sidecars don't send every span right away.
+```text
+http://localhost:16686/jaeger/search
+```
+
+> [!NOTE]
+> The sample of Istio sets up Jaeger under the path `/jaeger`, with the option `base_path` in its [configuration](https://github.com/istio/istio/blob/1.32.2/samples/addons/jaeger.yaml). `istioctl` doesn't add that path. Without `--browser=false`, it would open the page that can't be found.
+
+Choose `forwarder.tracing-sidecar` under **Service**, and click **Find Traces**. If it isn't in the list yet, wait a few seconds and reload the page: the sidecars don't send every span right away.
 
 ![The search page of Jaeger, with two traces of two spans each](images/broken-trace.png)
 
-We made one call, and there are **two traces**, each with two spans. One is `curl` calling `recommendations`, the other is `recommendations` calling `httpbin`. Both took about a second, but nothing says that they have something to do with each other. When your users complain about `recommendations`, this doesn't tell you that `httpbin` is the slow one.
+We made one call, and there are **two traces**, each with two spans. One is `curl` calling `forwarder`, which took two seconds. The other is `forwarder` calling `httpbin`, which took one. Nothing says that they have something to do with each other, so you can't see that half of those two seconds went to `httpbin`.
 
 ### Sidecar: a complete trace
 
-Make `recommendations` pass on the headers. This changes the variable in its `Deployment`, so a new pod starts:
+Make `forwarder` pass on the headers. This changes the variable in its `Deployment`, so a new pod starts:
 
 ```bash
-kubectl set env -n tracing-sidecar deployment/recommendations PASS_ON_TRACE_HEADERS=true
+kubectl set env -n tracing-sidecar deployment/forwarder PASS_ON_TRACE_HEADERS=true
 ```
 
 Wait until it runs:
 
 ```bash
-kubectl rollout status -n tracing-sidecar deployment/recommendations
+kubectl rollout status -n tracing-sidecar deployment/forwarder
 ```
 
 Make the same call:
 
 ```bash
-kubectl exec -n tracing-sidecar deploy/curl -c curl -- curl -s http://recommendations:8000/
+kubectl exec -n tracing-sidecar deploy/curl -c curl -- curl -s http://forwarder:8000/
 ```
 
-It has a new trace ID, the 32 characters after `00-`:
+The answer is a new `traceparent`:
 
 ```text
-traceparent: 00-8e51a7681049aedff35de58936bc55ed-3c1ad93fe1fe7ea7-01
+traceparent: 00-c9db00f21d355878e968c68bc679874a-cec096f99a3fb338-01
 ```
 
-Copy that ID, paste it in **Lookup by Trace ID** at the top of the page of Jaeger, and press Enter:
+To find this trace in Jaeger, you need **only the trace ID**: the 32 characters between the first and the second `-`. In our case, that is:
+
+```text
+c9db00f21d355878e968c68bc679874a
+```
+
+Copy the ID from your own output, paste it in **Lookup by Trace ID** at the top of the page of Jaeger, and press Enter. With the whole `traceparent`, you get an error that the ID is too long. This is the trace:
 
 ![One trace in Jaeger, with four spans from curl to httpbin](images/complete-trace.png)
 
 Now there is **one trace with four spans**. Read it from top to bottom:
 
 1. `curl`: its sidecar sends the call.
-2. `recommendations`: its sidecar receives it.
-3. `recommendations`: the same sidecar sends the call to `httpbin`.
+2. `forwarder`: its sidecar receives it.
+3. `forwarder`: the same sidecar sends the call to `httpbin`.
 4. `httpbin`: its sidecar receives it.
 
-Each bar shows when a span started and how long it took. The last one is almost as long as the first, so nearly all the time went to `httpbin`. The small gap between the second and the third is the time that `recommendations` itself needed before it made its call.
+Each bar shows when a span started and how long it took. The first two took about two seconds, the whole call. The last two start a second later: until then, `forwarder` was doing its own work. The rest of the time went to `httpbin`.
 
 ### Sidecar: how many calls to trace
 
-Every call through our three applications makes four spans, and each of them is sent to Jaeger and stored there. With 100 calls per second, that is 400 spans per second. So in production you usually trace only a part of the calls, which is called **sampling**.
+Until now, **every** call was traced, because we set `randomSamplingPercentage` to 100 in `telemetry.yaml`. That is handy when you try things out. In production, it is often too much: one call makes four spans here, so with 100 calls per second, Jaeger has to store 400 spans per second. That is why you usually trace only a part of the calls. This is called **sampling**.
 
-Take the percentage out of the `Telemetry`, to see the default of Istio. The file stays as it is; this only changes the object in the cluster:
-
-```bash
-kubectl patch telemetry tracing -n tracing-sidecar --type merge -p "spec: {tracing: [{providers: [{name: jaeger}]}]}"
-```
-
-Wait a minute again, and make ten calls. `curl` makes one for every number between the brackets, and `-Z` makes them at the same time:
+To see what that does, trace half of the calls. This command changes the percentage from 100 to 50, in the `Telemetry` in the cluster. The file stays as it is, because we need it again for ambient mode:
 
 ```bash
-kubectl exec -n tracing-sidecar deploy/curl -c curl -- curl -s -Z "http://recommendations:8000/?call=[1-10]"
+kubectl patch telemetry tracing -n tracing-sidecar --type json -p "[{op: replace, path: /spec/tracing/0/randomSamplingPercentage, value: 50}]"
 ```
 
-Most likely, all of them end in `00`, not traced. With 1%, about one in a hundred ends in `01`:
+Wait ten seconds, and make ten calls. `curl` makes one for every number between the brackets, and `-Z` makes them at the same time:
+
+```bash
+kubectl exec -n tracing-sidecar deploy/curl -c curl -- curl -s -Z "http://forwarder:8000/?call=[1-10]"
+```
+
+Look at the end of each line: `01` means that the call is traced, and `00` that it isn't. Every call has a chance of one in two, so you don't always get exactly five of each. We got three that are traced:
 
 ```text
-traceparent: 00-a9715f1a2c4ed14a4a189561bda1c89b-a5f82df5f82b306d-00
-traceparent: 00-58c4e10164c8d25243f1bc0baef30fef-88c0bec85d8b3942-00
-traceparent: 00-d6f3c6b17aef20203ee921d139e61428-4dbf5b16bb045f94-00
-traceparent: 00-8e5435e0045dd2e21d7f57d7a166b655-920132e3dbfa011b-00
-traceparent: 00-b4003ac572d008d68fee15f1efea6e87-39d66425bb0b6376-00
-traceparent: 00-3ae4b8c3d342e799903e3058fe7b9157-3205f31d388ff194-00
-traceparent: 00-07b92bc4346e95ce42f1d4ca4034593c-af60ffd42118f903-00
-traceparent: 00-9be550e455a57c9f365c41ee91f797c1-ef38e232698fbcdb-00
-traceparent: 00-456d1ba87e4623671df659c3f7ca4065-c9f94062e0b76b43-00
-traceparent: 00-68bebbf10ee9e569d8653f281df9ed59-84b4c4aeab31a0be-00
+traceparent: 00-8862a377fa41d13e56ed82f3c29c7f35-e5106627f3f048d7-00
+traceparent: 00-52ca86fbb391dfd08cf2b0be258be22c-256cb6d718eb2581-01
+traceparent: 00-9a7af51b6a4ed0b022e9b2bf7aad2f8a-0e00d38df7038241-00
+traceparent: 00-833b87d1e995e28fe5674efb1ca7662b-faf0cb6a8d1fee79-00
+traceparent: 00-e9c4b2e8cbe5e03d6f048253194ba65c-5cd83feaa725a735-00
+traceparent: 00-85ffb95a24e99e841e299155a647e0e6-4cf111a0e709d08e-01
+traceparent: 00-aae022c95586e3b37d6335b0b903faf3-d1803ca986d33d54-00
+traceparent: 00-831ca87238c326a52abc580d472d5c58-d150ec28ea8ab91c-01
+traceparent: 00-036d387e13f9a39ad9647fdf2f93522a-8206bc861f0ca9ff-00
+traceparent: 00-c16590dd02d29b36322b64ef84a16403-7847a74786330c7c-00
 ```
 
-The calls still get a trace ID, but you won't find it in Jaeger. If you turn on tracing and see nothing there, look at this number first.
+Look up the trace ID of a line that ends in `01`. Jaeger shows the whole trace, with its four spans. Then try one that ends in `00`: Jaeger answers `trace not found`. That call worked just as well, but the proxies didn't send any spans for it.
 
-The first proxy decides whether a call is traced, and the others should follow, or you get half a trace. That decision isn't only in `traceparent`: the proxies of Istio read it from **`x-request-id`**. We made 100 calls with the percentage set to 50, once with all three headers passed on, and once with only `traceparent`:
+> [!TIP]
+> When you leave `randomSamplingPercentage` out, Istio traces only [1% of the calls](https://istio.io/latest/docs/tasks/observability/distributed-tracing/telemetry-api/#customizing-trace-sampling). That default is built into Istio, so you don't see it in the `Telemetry` or in the configuration. If you turn on tracing for your own applications and find nothing in Jaeger, check this first.
 
-| Passed on by `recommendations` | Traces with `recommendations` | With `httpbin` in it |
+### Sidecar: why x-request-id matters
+
+There is nothing to run in this part. It explains why `forwarder` has to pass on `x-request-id` too, and not only `traceparent`.
+
+**How does a proxy decide if a call is traced?** At 50%, it is like tossing a coin. The first proxy, the sidecar of `curl`, does that for every call, and writes the result in two headers. These are the headers of two of our calls, with a part of the IDs left out:
+
+| Result | `traceparent` | `x-request-id` |
 | --- | --- | --- |
-| `traceparent`, `tracestate` and `x-request-id` | 53 | 53 |
-| Only `traceparent` | 52 | 26 |
+| Traced | `00-d0f6…-9f83…-01` | `438e06ed-68f2-9884-…` |
+| Not traced | `00-e4b0…-d663…-00` | `53cc0580-c914-4450-…` |
 
-Without `x-request-id`, the sidecar of `recommendations` decides again for the call to `httpbin`, and half of the traces miss their end. At 100% you don't notice this, because every decision is a yes. So **pass on all three**, also when everything looks fine in your test environment.
+You already know the `01` and `00` at the end of `traceparent`. In [`x-request-id`](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/headers#x-request-id), the result is the first character of the third group: a `9` means traced, and a `4` not traced. The [documentation of Envoy](https://www.envoyproxy.io/docs/envoy/latest/api-v3/extensions/request_id/uuid/v3/uuid.proto#extensions-request-id-uuid-v3-uuidrequestidconfig) describes both.
+
+**Why are there two headers?** Each has its own job:
+
+* **`traceparent`** holds the trace ID, so that Jaeger knows which spans belong together.
+* **`x-request-id`** tells the next proxy what the first one decided. This is where the proxies of Istio look, because [Envoy uses this header for sampling](https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/observability/tracing#trace-context-propagation) by default. The `01` in `traceparent` isn't enough for them.
+
+**What if `forwarder` doesn't pass on `x-request-id`?** Take a call that is traced. When `forwarder` calls `httpbin`, its sidecar looks for the header:
+
+```mermaid
+flowchart TD
+    a["sidecar of curl tosses the coin:<br/>traced"] --> b["forwarder calls httpbin"]
+    b -->|"with x-request-id"| c["sidecar of forwarder<br/>sees the 9: traced"]
+    b -->|"without x-request-id"| d["sidecar of forwarder<br/>tosses the coin again"]
+    c --> e["complete trace"]
+    d -->|"traced"| e
+    d -->|"not traced"| f["the call to httpbin<br/>is missing"]
+```
+
+Without the header, the sidecar takes it for a new call that nobody has decided about yet. So it makes a new `x-request-id`, and tosses the coin again. Half of the time, the result is different from the first one, and the trace stops at `forwarder`.
+
+We tried both, with 100 calls at 50%. With `x-request-id`, 47 calls were traced, and all 47 traces were complete. Without it, 50 calls were traced, and in 27 of those traces, the call to `httpbin` was missing.
+
+At 100%, you don't notice any of this, as the result is always "traced". It only goes wrong when you lower the percentage, which is often in production. So **always pass on all three headers**, also when your traces look complete in a test environment.
 
 ### Ambient: with ztunnel
 
@@ -675,19 +697,19 @@ kubectl label namespace tracing-ambient istio.io/dataplane-mode=ambient
 Deploy the same applications, and turn on tracing right away:
 
 ```bash
-kubectl apply -n tracing-ambient -f telemetry.yaml -f httpbin.yaml -f recommendations.yaml -f curl.yaml
+kubectl apply -n tracing-ambient -f telemetry.yaml -f httpbin.yaml -f forwarder.yaml -f curl.yaml
 ```
 
-Make `recommendations` pass on the headers here too:
+Make `forwarder` pass on the headers here too:
 
 ```bash
-kubectl set env -n tracing-ambient deployment/recommendations PASS_ON_TRACE_HEADERS=true
+kubectl set env -n tracing-ambient deployment/forwarder PASS_ON_TRACE_HEADERS=true
 ```
 
 Wait until its new pod runs:
 
 ```bash
-kubectl rollout status -n tracing-ambient deployment/recommendations
+kubectl rollout status -n tracing-ambient deployment/forwarder
 ```
 
 And check the others:
@@ -700,14 +722,14 @@ It should print a line for each of the three:
 
 ```text
 deployment.apps/curl condition met
+deployment.apps/forwarder condition met
 deployment.apps/httpbin condition met
-deployment.apps/recommendations condition met
 ```
 
 Make the call:
 
 ```bash
-kubectl exec -n tracing-ambient deploy/curl -- curl -s http://recommendations:8000/
+kubectl exec -n tracing-ambient deploy/curl -- curl -s http://forwarder:8000/
 ```
 
 There is no `traceparent`, although tracing is on and the namespace is in the mesh:
@@ -735,7 +757,6 @@ kubectl rollout status -n tracing-ambient deployment/waypoint
 The last line should say that it is rolled out:
 
 ```text
-Waiting for deployment "waypoint" rollout to finish: 0 of 1 updated replicas are available...
 deployment "waypoint" successfully rolled out
 ```
 
@@ -748,23 +769,29 @@ kubectl label namespace tracing-ambient istio.io/use-waypoint=waypoint
 Wait ten seconds, and make the call again:
 
 ```bash
-kubectl exec -n tracing-ambient deploy/curl -- curl -s http://recommendations:8000/
+kubectl exec -n tracing-ambient deploy/curl -- curl -s http://forwarder:8000/
 ```
 
 Now it is traced:
 
 ```text
-traceparent: 00-a085f5b32a67f5e33fc55309bb7ec4ae-cac4e23450ac800c-01
+traceparent: 00-a2d79b9471ab73dd30f3312161c3b633-916c0a5226c414d8-01
 ```
 
-Look up this trace ID in Jaeger. After a few seconds, it is there:
+Look it up in Jaeger, again with only the trace ID, here `a2d79b9471ab73dd30f3312161c3b633`. After a few seconds, it is there:
 
 ![One trace in Jaeger, with two spans from the waypoint](images/ambient-trace.png)
 
-It is one trace again, but with **two spans instead of four**. The waypoint makes one span per call, where the two sidecars each made one. You still see that the time goes to `httpbin`. Two things are different:
+It is one trace again, but with **two spans instead of four**. The waypoint makes one span per call, where the two sidecars each made one. You still see that `httpbin` took half of the time. Two things are different:
 
 * **The names** are those of the services that are called, with their full address: `httpbin.tracing-ambient.svc.cluster.local`. Search for that name in Jaeger, not for `httpbin.tracing-ambient`.
-* **`curl` isn't in the trace.** The spans are named after who is called, so you don't see who made the first call.
+* **`curl` isn't in the list.** The spans are named after who is called, and nobody calls `curl`.
+
+You can still find out who made the call. Click on the first span, then on **Tags**, and scroll down to `istio.source_workload`:
+
+![The tags of the first span in Jaeger, with forwarder as the destination and curl as the source](images/ambient-tags.png)
+
+The waypoint writes down both sides of every call: `istio.source_workload` is the application that made it, here `curl`, and `istio.destination_workload` the one that received it, here `forwarder`.
 
 Passing on the headers is just as necessary here. Without them, the waypoint starts a new trace for the call to `httpbin`, and you get two traces of one span each.
 
@@ -788,7 +815,7 @@ And Jaeger:
 kubectl delete -f https://raw.githubusercontent.com/istio/istio/1.32.2/samples/addons/jaeger.yaml
 ```
 
-Istio still has the provider in its configuration. The command of the local setup takes it out:
+Istio still has the provider in its configuration. Both modes share that configuration, so one command takes it out for both. It is the same one as in the local setup:
 
 ```bash
 istioctl install --set profile=ambient --set meshConfig.accessLogFile=/dev/stdout -y
