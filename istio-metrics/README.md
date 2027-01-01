@@ -10,7 +10,7 @@ Two applications on the cluster of the [local setup example](../istio-local-setu
 
 ## What You Need
 
-* About 20 minutes to read
+* About 21 minutes to read
 * A favourite text editor or IDE
 * The cluster with Istio from the [local setup example](../istio-local-setup/README.md), running
 
@@ -103,13 +103,13 @@ The output should look like this, with other letters and numbers at the end of t
 
 ```text
 NAME                      READY   STATUS    RESTARTS   AGE
-istio-cni-node-7dffp      1/1     Running   0          53s
-istio-cni-node-hsg47      1/1     Running   0          53s
-istio-cni-node-xhrfz      1/1     Running   0          53s
-istiod-59cf577bbb-vvp7h   1/1     Running   0          52s
-ztunnel-cdm59             1/1     Running   0          8s
-ztunnel-pp44m             1/1     Running   0          8s
-ztunnel-v47jr             1/1     Running   0          8s
+istio-cni-node-9jlq4      1/1     Running   0          45s
+istio-cni-node-n2lwl      1/1     Running   0          45s
+istio-cni-node-vn2hq      1/1     Running   0          45s
+istiod-59cf577bbb-jdthm   1/1     Running   0          44s
+ztunnel-4sm2f             1/1     Running   0          8s
+ztunnel-mwtzs             1/1     Running   0          8s
+ztunnel-sxwk9             1/1     Running   0          8s
 ```
 
 All pods should be `Running`. The local setup also installed the [Gateway API](https://gateway-api.sigs.k8s.io/), which we need for the gateway and the waypoint. The metrics need no setup: the proxies always make them.
@@ -353,7 +353,6 @@ kubectl rollout status -n istio-system deployment/prometheus
 The last line should say that it is rolled out:
 
 ```text
-Waiting for deployment "prometheus" rollout to finish: 0 of 1 updated replicas are available...
 deployment "prometheus" successfully rolled out
 ```
 
@@ -369,9 +368,9 @@ kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool 
 There should be one line for each of our three nodes, with port 15020:
 
 ```text
-{app="ztunnel", instance="10.244.0.6:15020"} => 1 @[1798655754.222]
-{app="ztunnel", instance="10.244.2.3:15020"} => 1 @[1798655754.222]
-{app="ztunnel", instance="10.244.1.4:15020"} => 1 @[1798655754.222]
+{app="ztunnel", instance="10.244.0.6:15020"} => 1 @[1798816542.65]
+{app="ztunnel", instance="10.244.2.3:15020"} => 1 @[1798816542.65]
+{app="ztunnel", instance="10.244.1.4:15020"} => 1 @[1798816542.65]
 ```
 
 The number after the `@` is the time of the answer, in seconds since 1 January 1970.
@@ -422,8 +421,8 @@ Both should show `2/2`: the application and its sidecar:
 
 ```text
 NAME                       READY   STATUS    RESTARTS   AGE
-curl-c54f9f4cf-nqcdg       2/2     Running   0          50s
-httpbin-66858df76d-bgzxf   2/2     Running   0          50s
+curl-c54f9f4cf-zxn7t       2/2     Running   0          10s
+httpbin-66858df76d-kk7wb   2/2     Running   0          10s
 ```
 
 Now make 30 calls. `curl` can do that by itself: it makes a call for every combination of the values between the brackets. So this is `/status/200`, `/status/404` and `/status/500`, ten times each. The `-s` option hides the progress meter, and `-o /dev/null` throws the answers away. The pod has two containers, and `-c curl` picks the one of the application:
@@ -460,40 +459,69 @@ kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool 
 There should be six lines:
 
 ```text
-{reporter="source", response_code="200"} => 10 @[1798655881.019]
-{reporter="source", response_code="404"} => 10 @[1798655881.019]
-{reporter="source", response_code="500"} => 10 @[1798655881.019]
-{reporter="destination", response_code="200"} => 10 @[1798655881.019]
-{reporter="destination", response_code="404"} => 10 @[1798655881.019]
-{reporter="destination", response_code="500"} => 10 @[1798655881.019]
+{reporter="destination", response_code="200"} => 10 @[1798816640.245]
+{reporter="destination", response_code="404"} => 10 @[1798816640.245]
+{reporter="destination", response_code="500"} => 10 @[1798816640.245]
+{reporter="source", response_code="200"} => 10 @[1798816640.245]
+{reporter="source", response_code="404"} => 10 @[1798816640.245]
+{reporter="source", response_code="500"} => 10 @[1798816640.245]
 ```
 
 We made 30 calls, and see 60: both sidecars counted each of them. So **pick one side**. We use `destination`, the side of the application that is called, because it also counts calls from applications without a sidecar.
 
-### Ask Prometheus for another metric
+### Sidecar: how many, how many errors, how long
 
-The other metrics work the same way: the command stays the same, and only the query is different. The names for HTTP are:
-
-| Metric | What it measures |
-| --- | --- |
-| `istio_requests_total` | The number of requests |
-| `istio_request_duration_milliseconds` | How long they take |
-| `istio_request_bytes` | The size of the requests |
-| `istio_response_bytes` | The size of the responses |
-
-The last three can't be a single number, because every request is different. So the proxy keeps more than one, with something behind the name: `_sum` is the total of all requests, and `_count` is how many there were. Divide them to get the average, here of the response time in milliseconds:
+These totals only go up, so they don't say how busy `httpbin` is right now. For that, you look at how fast they go up. We need calls that keep coming. This command makes them for three minutes, so use a **second terminal**:
 
 ```bash
-kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool query instant http://localhost:9090 "sum(istio_request_duration_milliseconds_sum{reporter='destination', destination_service_name='httpbin', destination_service_namespace='metrics-sidecar'}) / sum(istio_request_duration_milliseconds_count{reporter='destination', destination_service_name='httpbin', destination_service_namespace='metrics-sidecar'})"
+kubectl exec -n metrics-sidecar deploy/curl -c curl -- timeout 180 sh -c "while true; do curl -s --rate 300/m http://httpbin:8000/status/{200,200,200,200,200,200,200,500,500} http://httpbin:8000/delay/800ms > /dev/null; done"
 ```
 
-`httpbin` answers fast, so it should be far below a millisecond:
+It makes the same ten calls over and over: seven that work, two that get a 500, and one that works but takes 800 milliseconds. `--rate 300/m` is at most 300 calls per minute. At the end, it says `exit code 143`: that is only `timeout`, which stopped it.
+
+Go on in the first terminal. Wait until the calls have been coming for more than a minute, and ask **how many** there are:
+
+```bash
+kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool query instant http://localhost:9090 "sum(rate(istio_requests_total{reporter='destination', destination_service_name='httpbin', destination_service_namespace='metrics-sidecar'}[1m]))"
+```
+
+[`rate`](https://prometheus.io/docs/prometheus/latest/querying/functions/#rate) is how much a counter went up per second, here over the last minute (`[1m]`). It should be a bit less than four requests per second:
 
 ```text
-{} => 0.03492063492063492 @[1798724374.657]
+{} => 3.7777777777777772 @[1798816730.463]
 ```
 
-We don't go through all of them here. At the end, [Grafana](#see-it-in-grafana) runs such queries for us, and shows the answers on one page.
+Then **how many go wrong**. Divide the requests with an error by all requests. `=~'5..'` picks every status code that starts with a 5:
+
+```bash
+kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool query instant http://localhost:9090 "sum(rate(istio_requests_total{reporter='destination', destination_service_name='httpbin', destination_service_namespace='metrics-sidecar', response_code=~'5..'}[1m])) / sum(rate(istio_requests_total{reporter='destination', destination_service_name='httpbin', destination_service_namespace='metrics-sidecar'}[1m]))"
+```
+
+It should be close to 0.2, so one in five calls:
+
+```text
+{} => 0.19999999999999998 @[1798816735.649]
+```
+
+A status code in the 400s isn't in there. It means that there is a problem with the request, and a few of them are normal. Use `=~'4..'` to look at those.
+
+Last, **how long they take**. Don't use the average for that. Nine of our ten calls take less than a millisecond, and one takes 800. The average is about 80 milliseconds, and not a single call took that long. Ask for the 95th percentile instead, or **P95**: the time that 95 out of 100 calls stay under:
+
+```bash
+kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool query instant http://localhost:9090 "histogram_quantile(0.95, sum by (le) (rate(istio_request_duration_milliseconds_bucket{reporter='destination', destination_service_name='httpbin', destination_service_namespace='metrics-sidecar'}[1m])))"
+```
+
+It should be around 750 milliseconds, so this number does show the slow calls:
+
+```text
+{} => 745.5882352941172 @[1798816740.814]
+```
+
+It isn't exactly 800, because the proxy doesn't keep the time of every call. It only counts how many calls stay under certain limits, such as 500 and 1000 milliseconds. [`histogram_quantile`](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile) makes an estimate from those.
+
+Two more metrics work in the same way: `istio_request_bytes` has the size of the requests, and `istio_response_bytes` that of the responses.
+
+You don't have to write these queries yourself every time. At the end, [Grafana](#see-it-in-grafana) runs such queries for us, and shows the answers on one page.
 
 ### Sidecar: through the gateway
 
@@ -542,8 +570,8 @@ kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool 
 The gateway is a caller like any other, and both sides counted the ten calls:
 
 ```text
-{reporter="source", source_workload="httpbin-gateway-istio"} => 10 @[1798656071.293]
-{reporter="destination", source_workload="httpbin-gateway-istio"} => 10 @[1798656071.293]
+{reporter="destination", source_workload="httpbin-gateway-istio"} => 10 @[1798816821.519]
+{reporter="source", source_workload="httpbin-gateway-istio"} => 10 @[1798816821.519]
 ```
 
 Stop the `port-forward` with Ctrl+C.
@@ -602,8 +630,8 @@ kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool 
 Both sides should have counted **one**:
 
 ```text
-{destination_workload="httpbin", reporter="source", source_workload="curl"} => 1 @[1798656128.832]
-{destination_workload="httpbin", reporter="destination", source_workload="curl"} => 1 @[1798656128.832]
+{destination_workload="httpbin", reporter="destination", source_workload="curl"} => 1 @[1798816912.852]
+{destination_workload="httpbin", reporter="source", source_workload="curl"} => 1 @[1798816912.852]
 ```
 
 That is not a mistake. `curl` opened one connection to `httpbin`, and sent all 30 calls over it, one after the other. Many applications [reuse connections](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Connection_management_in_HTTP_1.x) like this, because opening a new one for every call takes time. ztunnel sees the connection, but not the calls inside it.
@@ -625,8 +653,8 @@ kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool 
 Now there should be two:
 
 ```text
-{destination_workload="httpbin", reporter="source", source_workload="curl"} => 2 @[1798656170.178]
-{destination_workload="httpbin", reporter="destination", source_workload="curl"} => 2 @[1798656170.178]
+{destination_workload="httpbin", reporter="destination", source_workload="curl"} => 2 @[1798816978.211]
+{destination_workload="httpbin", reporter="source", source_workload="curl"} => 2 @[1798816978.211]
 ```
 
 That is two connections for 31 calls. So these numbers tell you who talks to whom, but not how many calls there are, or how many go wrong.
@@ -672,9 +700,9 @@ kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool 
 Now they are there, and each call is counted once:
 
 ```text
-{reporter="waypoint", response_code="200"} => 10 @[1798656220.974]
-{reporter="waypoint", response_code="404"} => 10 @[1798656220.974]
-{reporter="waypoint", response_code="500"} => 10 @[1798656220.974]
+{reporter="waypoint", response_code="200"} => 10 @[1798817114.005]
+{reporter="waypoint", response_code="404"} => 10 @[1798817114.005]
+{reporter="waypoint", response_code="500"} => 10 @[1798817114.005]
 ```
 
 The metric is the same as with sidecars, so the same query works here too. Only the reporter is different: `waypoint`.
@@ -729,7 +757,7 @@ kubectl exec -n istio-system deploy/prometheus -c prometheus-server -- promtool 
 Only the gateway should have:
 
 ```text
-{reporter="source", source_workload="httpbin-gateway-istio"} => 10 @[1798656272.705]
+{reporter="source", source_workload="httpbin-gateway-istio"} => 10 @[1798817194.78]
 ```
 
 The waypoint is missing, because calls from a gateway [skip it by default](https://istio.io/latest/docs/ambient/usage/waypoint/#ingress-and-waypoints). For the metrics that is fine, as the gateway already counts these requests. But `reporter=~'destination|waypoint'` doesn't have them: use `reporter='source'` for calls from a gateway.
@@ -789,6 +817,9 @@ The four boxes at the top are for the whole mesh. `Traffic Volume` is close to 1
 * **How many calls?** `Requests` is close to the 5 per second that we make in each namespace.
 * **How many go wrong?** `Success Rate` is the other way around: it goes up and down around 80%, so about 20% go wrong.
 * **How long do they take?** `P50 Latency` is the time that half of the calls stay under. `P90` and `P99` are the same for 90 and 99 out of 100 calls.
+
+> [!WARNING]
+> `Success Rate` only counts the status codes in the 500s as errors. A 403 or a 404 is a success here. So when a policy blocks every call to your application, this dashboard still says 100%. Look at the box `4xxs` too.
 
 No call is counted twice, because this dashboard only uses the numbers of one proxy for each of these calls. In sidecar mode that is the sidecar of `curl` (reporter `source`), and in ambient mode the waypoint (reporter `waypoint`).
 
