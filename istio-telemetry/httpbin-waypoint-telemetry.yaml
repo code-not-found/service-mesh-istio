@@ -1,0 +1,12 @@
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: httpbin-waypoint
+spec:
+  targetRefs:
+  - group: ""
+    kind: Service
+    name: httpbin
+  accessLogging:
+  - providers:
+    - name: envoy

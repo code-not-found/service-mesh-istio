@@ -1,0 +1,7 @@
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: no-access-logs
+spec:
+  accessLogging:
+  - disabled: true
