@@ -5,6 +5,6 @@ metadata:
 spec:
   accessLogging:
   - providers:
-    - name: envoy
+    - name: detailed-log
     filter:
       expression: response.code >= 400
