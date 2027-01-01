@@ -324,6 +324,9 @@ spec:
 * **`providers`** refers to the name in the previous file.
 * **`randomSamplingPercentage: 100`** traces every call. Without this line, Istio traces [1% of them](https://istio.io/latest/docs/tasks/observability/distributed-tracing/telemetry-api/#customizing-trace-sampling), and you would make a call and find nothing in Jaeger.
 
+> [!NOTE]
+> Istio uses only one `Telemetry` for a whole namespace: the oldest. A second one has no effect, and `kubectl` doesn't warn you. So if your namespace already has one, for the access log for example, add the `tracing` part to that one.
+
 ## Define the Waypoint
 
 The last file is only for ambient mode. A [waypoint](https://istio.io/latest/docs/ambient/usage/waypoint/) is the proxy that reads HTTP there:

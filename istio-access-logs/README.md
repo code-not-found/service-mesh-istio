@@ -245,6 +245,9 @@ spec:
 
 Without the `filter`, this object turns the access log on for a namespace. Use that on a cluster where it is off.
 
+> [!NOTE]
+> Istio uses only one `Telemetry` for a whole namespace: the oldest. A second one has no effect, and `kubectl` doesn't warn you. So if your namespace already has one, for tracing for example, add the `accessLogging` part to that one.
+
 ## Define the Waypoint and Its Policy
 
 The last two files are only for ambient mode. A [waypoint](https://istio.io/latest/docs/ambient/usage/waypoint/) is the proxy that reads HTTP there:
