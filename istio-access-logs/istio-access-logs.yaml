@@ -1,0 +1,20 @@
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+spec:
+  profile: ambient
+  meshConfig:
+    accessLogFile: /dev/stdout
+    extensionProviders:
+    - name: detailed-log
+      envoyFileAccessLog:
+        path: /dev/stdout
+        logFormat:
+          labels:
+            time: "%START_TIME%"
+            method: "%REQ(:METHOD)%"
+            path: "%REQ(:PATH)%"
+            status: "%RESPONSE_CODE%"
+            details: "%RESPONSE_CODE_DETAILS%"
+            caller: "%DOWNSTREAM_PEER_URI_SAN%"
+            duration_ms: "%DURATION%"
+            request_id: "%REQ(X-REQUEST-ID)%"

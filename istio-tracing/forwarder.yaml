@@ -1,0 +1,89 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: forwarder
+data:
+  app.py: |
+    import os
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.request import Request, urlopen
+
+    TRACE_HEADERS = ["traceparent", "tracestate", "x-request-id"]
+    PASS_ON = os.environ["PASS_ON_TRACE_HEADERS"] == "true"
+
+
+    class Forwarder(BaseHTTPRequestHandler):
+        def do_GET(self):
+            # Our own work, which takes a second
+            time.sleep(1)
+
+            # A new request starts without the headers of the one we received
+            request = Request("http://httpbin:8000/delay/1")
+            if PASS_ON:
+                for name in TRACE_HEADERS:
+                    if name in self.headers:
+                        request.add_header(name, self.headers[name])
+            with urlopen(request) as response:
+                response.read()
+
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(f"traceparent: {self.headers.get('traceparent', 'none')}\n".encode())
+
+
+    ThreadingHTTPServer(("", 8080), Forwarder).serve_forever()
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forwarder
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forwarder
+  labels:
+    app: forwarder
+spec:
+  ports:
+  - name: http
+    port: 8000
+    targetPort: 8080
+  selector:
+    app: forwarder
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forwarder
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: forwarder
+      version: v1
+  template:
+    metadata:
+      labels:
+        app: forwarder
+        version: v1
+    spec:
+      terminationGracePeriodSeconds: 0
+      serviceAccountName: forwarder
+      containers:
+      - name: forwarder
+        image: docker.io/library/python:3.14-alpine
+        command: ["python", "/app/app.py"]
+        env:
+        - name: PASS_ON_TRACE_HEADERS
+          value: "false"
+        ports:
+        - containerPort: 8080
+        volumeMounts:
+        - name: app
+          mountPath: /app
+      volumes:
+      - name: app
+        configMap:
+          name: forwarder
