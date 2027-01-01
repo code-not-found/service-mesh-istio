@@ -8,7 +8,7 @@ NUMBER = r"v?(\d+\.\d+(?:\.\d+)?)"
 
 # Where the versions are, in the text, the commands and the links
 PATTERNS = {
-    "istio": [rf"\bIstio {NUMBER}", rf"Istio\.Istio --version {NUMBER}", rf"ISTIO_VERSION={NUMBER}", rf"\bistio-{NUMBER}", rf"istio/tree/{NUMBER}"],
+    "istio": [rf"\bIstio {NUMBER}", rf"Istio\.Istio --version {NUMBER}", rf"ISTIO_VERSION={NUMBER}", rf"\bistio-{NUMBER}", rf"istio/tree/{NUMBER}", rf"istio/proxyv2:{NUMBER}"],
     "kubernetes": [rf"\bKubernetes {NUMBER}", rf"kindest/node:{NUMBER}"],
     "kind": [rf"\bkind {NUMBER}", rf"Kubernetes\.kind --version {NUMBER}", rf"kind/releases/tag/{NUMBER}"],
     "gateway-api": [rf"\bGateway API {NUMBER}", rf"gateway-api/releases/download/{NUMBER}"],

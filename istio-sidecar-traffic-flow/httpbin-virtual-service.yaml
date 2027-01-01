@@ -1,0 +1,21 @@
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: httpbin
+spec:
+  hosts:
+  - httpbin
+  http:
+  - name: to-hostname
+    match:
+    - uri:
+        exact: /hello
+    rewrite:
+      uri: /hostname
+    route:
+    - destination:
+        host: httpbin
+  - name: other-paths
+    route:
+    - destination:
+        host: httpbin

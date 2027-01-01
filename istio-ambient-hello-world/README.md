@@ -612,6 +612,6 @@ Or delete the cluster, with everything in it:
 kind delete cluster --name istio-local
 ```
 
-In this tutorial you learned how to add two applications to the mesh without restarting them, check in the log of ztunnel that a call between them is encrypted, and add a waypoint to route that call with an `HTTPRoute`. The [sidecar hello world example](../istio-sidecar-hello-world/README.md) does the same with sidecars, so you can compare both modes.
+In this tutorial you learned how to add two applications to the mesh without restarting them, check in the log of ztunnel that a call between them is encrypted, and add a waypoint to route that call with an `HTTPRoute`. The [sidecar hello world example](../istio-sidecar-hello-world/README.md) does the same with sidecars, so you can compare both modes. Next, the [sidecar traffic flow example](../istio-sidecar-traffic-flow/README.md) shows how a call ends up in a sidecar, and what happens to it there.
 
 If you have a question or found a mistake, open an [issue](https://github.com/code-not-found/service-mesh-istio/issues) or start a [discussion](https://github.com/code-not-found/service-mesh-istio/discussions).

@@ -37,6 +37,15 @@ Both tutorials use the same two applications, so you can compare the two modes. 
 | [Istio Sidecar Hello World Example](istio-sidecar-hello-world/README.md) | Add two applications to the mesh with a sidecar, follow a call in the logs, and route it with a `VirtualService` |
 | [Istio Ambient Hello World Example](istio-ambient-hello-world/README.md) | Do the same without sidecars: encrypt the calls with ztunnel, add a waypoint, and route a call with an `HTTPRoute` |
 
+### Traffic
+
+What happens to a call between two applications in the mesh, and how to look at it.
+
+| Tutorial | What you will learn |
+| --- | --- |
+| [Istio Sidecar Traffic Flow Example](istio-sidecar-traffic-flow/README.md) | See the network rules that send a call to the sidecar, and follow it with `istioctl proxy-config` through listeners, routes, clusters and endpoints |
+| [Istio Ambient Traffic Flow Example](istio-ambient-traffic-flow/README.md) | Follow the same call without sidecars: see the network rules that send it to ztunnel, where ztunnel sends it with `istioctl ztunnel-config`, and what a waypoint adds |
+
 ### Observability
 
 What the proxies can tell you about the calls between your applications, in both modes.
