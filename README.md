@@ -46,6 +46,16 @@ What happens to a call between two applications in the mesh, and how to look at 
 | [Istio Sidecar Traffic Flow Example](istio-sidecar-traffic-flow/README.md) | See the network rules that send a call to the sidecar, and follow it with `istioctl proxy-config` through listeners, routes, clusters and endpoints |
 | [Istio Ambient Traffic Flow Example](istio-ambient-traffic-flow/README.md) | Follow the same call without sidecars: see the network rules that send it to ztunnel, where ztunnel sends it with `istioctl ztunnel-config`, and what a waypoint adds |
 
+### Observability
+
+What the proxies can tell you about the calls between your applications, in both modes.
+
+| Tutorial | What you will learn |
+| --- | --- |
+| [Istio Metrics Prometheus Example](istio-metrics/README.md) | Collect the metrics of the proxies with Prometheus, show them in Grafana, and see how many calls there are, how many go wrong, and how long they take |
+| [Istio Tracing Jaeger Example](istio-tracing/README.md) | Follow one call through three applications in Jaeger, and repair a trace that breaks because an application doesn't pass on the headers |
+| [Istio Access Logs Example](istio-access-logs/README.md) | Look up what happened to a call in the log of a sidecar, ztunnel and a waypoint, choose what gets logged, and set the log levels of the proxies |
+
 ## Requirements
 
 * Windows, macOS or Linux, with at least 8 GB of memory.
